@@ -143,6 +143,168 @@ public class CoreTests
     }
 
     [Fact]
+    public void Registry_shows_one_headset_when_receiver_and_cable_are_both_present()
+    {
+        var registry = new DeviceRegistry();
+        var now = DateTimeOffset.Parse("2026-12-31T01:20:00Z");
+        registry.Load(
+        [
+            new KnownDevice
+            {
+                Id = "hid:1532:1021:4d5232353530443430303031333335",
+                Name = "BlackShark V3 X PS",
+                Kind = DeviceKind.Headset,
+                Percent = 76,
+                State = LinkState.Online,
+                HardwareKey = "hid:1532:1021:4d5232353530443430303031333335"
+            },
+            new KnownDevice
+            {
+                Id = "hid:1532:1022:4d5232353530443430303031333335",
+                Name = "BlackShark V3 X PS USB",
+                Kind = DeviceKind.Headset,
+                Percent = 76,
+                Charging = true,
+                State = LinkState.Online,
+                HardwareKey = "hid:1532:1022:4d5232353530443430303031333335"
+            }
+        ]);
+
+        registry.ApplyObservations(
+        [
+            new DeviceObservation
+            {
+                Id = "hid:1532:1021:4d5232353530443430303031333335",
+                Name = "BlackShark V3 X PS",
+                Kind = DeviceKind.Headset,
+                Percent = 76,
+                Charging = false,
+                Connected = true,
+                HardwareKey = "hid:1532:1021:4d5232353530443430303031333335"
+            },
+            new DeviceObservation
+            {
+                Id = "hid:1532:1022:4d5232353530443430303031333335",
+                Name = "BlackShark V3 X PS USB",
+                Kind = DeviceKind.Headset,
+                Percent = 76,
+                Charging = true,
+                Connected = true,
+                HardwareKey = "hid:1532:1022:4d5232353530443430303031333335"
+            }
+        ], now, keepOffline: true);
+
+        var shown = registry.Snapshot().Single();
+        Assert.Equal(76, shown.Percent);
+        Assert.True(shown.Charging);
+        Assert.Equal(LinkState.Online, shown.State);
+        Assert.Equal("BlackShark V3 X PS", shown.Name);
+    }
+
+    [Fact]
+    public void Registry_shows_one_keyboard_when_receiver_and_usb_are_both_present()
+    {
+        var registry = new DeviceRegistry();
+        var now = DateTimeOffset.Parse("2026-12-31T01:23:00Z");
+        registry.Load(
+        [
+            new KnownDevice
+            {
+                Id = "hid:05ac:024f",
+                Name = "Wireless Gaming Keyboard",
+                Kind = DeviceKind.Keyboard,
+                Percent = 59,
+                State = LinkState.Online,
+                HardwareKey = "hid:05ac:024f"
+            },
+            new KnownDevice
+            {
+                Id = "hid:05ac:0256",
+                Name = "ARDOR Spirit",
+                Kind = DeviceKind.Keyboard,
+                Percent = 67,
+                State = LinkState.Online,
+                HardwareKey = "hid:05ac:0256"
+            }
+        ]);
+
+        registry.ApplyObservations(
+        [
+            new DeviceObservation
+            {
+                Id = "hid:05ac:024f",
+                Name = "Wireless Gaming Keyboard",
+                Kind = DeviceKind.Keyboard,
+                Percent = 59,
+                Connected = true,
+                HardwareKey = "hid:05ac:024f"
+            },
+            new DeviceObservation
+            {
+                Id = "hid:05ac:0256",
+                Name = "ARDOR Spirit",
+                Kind = DeviceKind.Keyboard,
+                Percent = 67,
+                Connected = true,
+                HardwareKey = "hid:05ac:0256"
+            }
+        ], now, keepOffline: true);
+
+        var shown = registry.Snapshot().Single();
+        Assert.Equal(67, shown.Percent);
+        Assert.Equal("ARDOR Spirit", shown.Name);
+        Assert.Equal(LinkState.Online, shown.State);
+    }
+
+    [Fact]
+    public void Registry_shows_one_headset_when_cable_has_no_serial()
+    {
+        var registry = new DeviceRegistry();
+        var now = DateTimeOffset.Parse("2026-12-31T01:24:00Z");
+        registry.Load(
+        [
+            new KnownDevice
+            {
+                Id = "hid:1532:1021:4d5232353530443430303031333335",
+                Name = "BlackShark V3 X PS",
+                Kind = DeviceKind.Headset,
+                Percent = 76,
+                State = LinkState.Online,
+                HardwareKey = "hid:1532:1021:4d5232353530443430303031333335"
+            }
+        ]);
+
+        registry.ApplyObservations(
+        [
+            new DeviceObservation
+            {
+                Id = "hid:1532:1021:4d5232353530443430303031333335",
+                Name = "BlackShark V3 X PS",
+                Kind = DeviceKind.Headset,
+                Percent = 76,
+                Charging = false,
+                Connected = true,
+                HardwareKey = "hid:1532:1021:4d5232353530443430303031333335"
+            },
+            new DeviceObservation
+            {
+                Id = "hid:1532:1022",
+                Name = "BlackShark V3 X PS USB",
+                Kind = DeviceKind.Headset,
+                Percent = 76,
+                Charging = true,
+                Connected = true,
+                HardwareKey = "hid:1532:1022"
+            }
+        ], now, keepOffline: true);
+
+        var shown = registry.Snapshot().Single();
+        Assert.Equal(76, shown.Percent);
+        Assert.True(shown.Charging);
+        Assert.Equal(LinkState.Online, shown.State);
+    }
+
+    [Fact]
     public void BlackShark_v3x_reads_level_and_charging_from_feature_reply()
     {
         var battery = BlackSharkV3XProtocol.Query(0x01, 0x80);

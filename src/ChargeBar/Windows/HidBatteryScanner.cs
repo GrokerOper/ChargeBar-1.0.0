@@ -1209,9 +1209,6 @@ internal static class WindowsDeviceScanner
         try { all.AddRange(HidBatteryScanner.Scan()); } catch { /* keep other sources */ }
         try { all.AddRange(XboxBatteryScanner.Scan()); } catch { /* keep other sources */ }
 
-        return all
-            .GroupBy(d => d.HardwareKey ?? d.Id, StringComparer.OrdinalIgnoreCase)
-            .Select(g => g.OrderByDescending(x => x.Percent.HasValue).First())
-            .ToList();
+        return DeviceIdentity.Collapse(all);
     }
 }

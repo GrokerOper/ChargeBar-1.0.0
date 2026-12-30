@@ -9,7 +9,7 @@ public sealed class DeviceRegistry
     public void Load(IEnumerable<KnownDevice> remembered)
     {
         _devices.Clear();
-        foreach (var device in remembered)
+        foreach (var device in DeviceIdentity.CollapseRemembered(remembered))
         {
             if (string.IsNullOrWhiteSpace(device.Id))
                 continue;
@@ -21,7 +21,7 @@ public sealed class DeviceRegistry
     {
         var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
 
-        foreach (var observation in observations)
+        foreach (var observation in DeviceIdentity.Collapse(observations))
         {
             if (string.IsNullOrWhiteSpace(observation.Id))
                 continue;
@@ -126,13 +126,18 @@ public sealed class DeviceRegistry
         if (_devices.ContainsKey(observation.Id))
             return observation.Id;
 
-        if (!string.IsNullOrWhiteSpace(observation.HardwareKey))
-        {
-            var match = _devices.Values.FirstOrDefault(d =>
-                string.Equals(d.HardwareKey, observation.HardwareKey, StringComparison.OrdinalIgnoreCase));
-            if (match is not null)
-                return match.Id;
-        }
+        var matches = _devices.Values
+            .Where(d => DeviceIdentity.SameDevice(d.Id, d.HardwareKey, observation.Id, observation.HardwareKey))
+            .ToList();
+        var exact = matches.FirstOrDefault(d =>
+            string.Equals(
+                DeviceIdentity.PhysicalKey(d.Id, d.HardwareKey),
+                DeviceIdentity.PhysicalKey(observation.Id, observation.HardwareKey),
+                StringComparison.OrdinalIgnoreCase));
+        if (exact is not null)
+            return exact.Id;
+        if (matches.Count == 1)
+            return matches[0].Id;
 
         return observation.Id;
     }
