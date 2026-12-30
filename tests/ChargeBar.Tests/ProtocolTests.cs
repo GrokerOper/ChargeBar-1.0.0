@@ -61,6 +61,42 @@ public class ProtocolTests
         Assert.True(SteelSeriesBatteryProtocol.TryParseNova7(nova7, 0x22A1, out var direct, out var directCharging));
         Assert.Equal(81, direct);
         Assert.True(directCharging);
+
+        nova7[2] = 0x40;
+        Assert.True(SteelSeriesBatteryProtocol.TryParseNova7(nova7, 0x22A7, out var nova7p, out _));
+        Assert.Equal(64, nova7p);
+        Assert.Contains(0x2269, SteelSeriesBatteryProtocol.Nova5Pids);
+        Assert.Contains(0x226D, SteelSeriesBatteryProtocol.Nova5Pids);
+
+        var arctis7Plus = new byte[8];
+        arctis7Plus[0] = 0xB0;
+        arctis7Plus[2] = 0x03;
+        arctis7Plus[3] = 0x01;
+        Assert.True(SteelSeriesBatteryProtocol.TryParseArctis7Plus(arctis7Plus, out var plus, out var plusCharging));
+        Assert.Equal(75, plus);
+        Assert.True(plusCharging);
+        arctis7Plus[1] = 0x01;
+        Assert.False(SteelSeriesBatteryProtocol.TryParseArctis7Plus(arctis7Plus, out _, out _));
+        arctis7Plus[1] = 0x00;
+        arctis7Plus[2] = 0x05;
+        Assert.False(SteelSeriesBatteryProtocol.TryParseArctis7Plus(arctis7Plus, out _, out _));
+
+        var buds = new byte[8];
+        buds[0] = 0xB0;
+        buds[3] = 0x03;
+        buds[4] = 0x03;
+        buds[5] = 0x50;
+        buds[6] = 0x28;
+        Assert.True(SteelSeriesBatteryProtocol.TryParseGameBuds(buds, out var budPercent));
+        Assert.Equal(40, budPercent);
+        buds[4] = 0x02;
+        Assert.True(SteelSeriesBatteryProtocol.TryParseGameBuds(buds, out budPercent));
+        Assert.Equal(80, budPercent);
+        buds[3] = 0x02;
+        Assert.False(SteelSeriesBatteryProtocol.TryParseGameBuds(buds, out _));
+        buds[3] = 0x03;
+        buds[5] = 0x65;
+        Assert.False(SteelSeriesBatteryProtocol.TryParseGameBuds(buds, out _));
     }
 
     [Fact]
@@ -177,6 +213,9 @@ public class ProtocolTests
     {
         Assert.True(RazerClassicCatalog.TryGetTransactionId(0x00AB, out var mouse));
         Assert.Equal(0x1F, mouse);
+        Assert.True(RazerClassicCatalog.TryGetTransactionId(0x0095, out var orochiBluetooth));
+        Assert.Equal(0x1F, orochiBluetooth);
+        Assert.False(RazerClassicCatalog.IsClassicBatteryPid(0x00CB));
         Assert.True(RazerClassicCatalog.TryGetTransactionId(0x025C, out var keyboard));
         Assert.Equal(0x9F, keyboard);
         Assert.Equal(0x9F, RazerClassicCatalog.TransactionOrder(0x025C)[0]);
@@ -232,6 +271,139 @@ public class ProtocolTests
         Assert.Equal(DeviceKind.Keyboard, DeviceKindClassifier.FromHardware(0x05AC, 0x024F, "Wireless Gaming Keyboard"));
         Assert.Equal(DeviceKind.Mouse, DeviceKindClassifier.FromHardware(0x2EA8, 0x2203, "Wings Tech Gaming Mouse"));
         Assert.Equal("ARDOR GAMING Spirit", WirelessPresence.PresentName(0x05AC, 0x0256, "2.4G Wireless Receiver"));
+        Assert.True(WirelessPresence.ShouldShow(0x2DC8, 0x6012, "8BitDo Ultimate 2", DeviceKind.Gamepad, false, false));
+        Assert.True(WirelessPresence.ShouldShow(0x057E, 0x2009, "Pro Controller", DeviceKind.Gamepad, false, false));
+        Assert.True(WirelessPresence.ShouldShow(0x054C, 0x0D5E, "Wireless Controller", DeviceKind.Headset, false, false));
+        Assert.True(WirelessPresence.ShouldShow(0x1B1C, 0x0A64, "CORSAIR VIRTUOSO XT", DeviceKind.Headset, false, false));
+        Assert.True(WirelessPresence.ShouldShow(0x1038, 0x12E0, "Arctis Nova Pro", DeviceKind.Headset, false, false));
+        Assert.Equal(DeviceKind.Gamepad, DeviceKindClassifier.FromHardware(0x2DC8, 0x6003, ""));
+        Assert.Equal(DeviceKind.Headset, DeviceKindClassifier.FromHardware(0x054C, 0x0EBF, ""));
+        Assert.Equal(DeviceKind.Mouse, DeviceKindClassifier.FromHardware(0x1532, 0x0095, ""));
+    }
+
+    [Fact]
+    public void EightBitDo_reads_percent_only_from_enhanced_reports()
+    {
+        var report = new byte[34];
+        report[0] = 0x04;
+        report[14] = 0x3C;
+        Assert.True(EightBitDoBatteryProtocol.TryParse(report, 0x6003, out var percent, out var charging));
+        Assert.Equal(60, percent);
+        Assert.False(charging);
+
+        report[14] = 0x80 | 0x2A;
+        Assert.True(EightBitDoBatteryProtocol.TryParse(report, 0x6012, out percent, out charging));
+        Assert.Equal(42, percent);
+        Assert.True(charging);
+
+        report[0] = 0x03;
+        Assert.False(EightBitDoBatteryProtocol.TryParse(report, 0x6003, out _, out _));
+
+        var shortUltimate = new byte[15];
+        shortUltimate[0] = 0x01;
+        shortUltimate[14] = 0x55;
+        Assert.False(EightBitDoBatteryProtocol.TryParse(shortUltimate, 0x6011, out _, out _));
+
+        report[0] = 0x04;
+        report[14] = 0x00;
+        Assert.False(EightBitDoBatteryProtocol.TryParse(report, 0x6003, out _, out _));
+        report[14] = 0x80;
+        Assert.True(EightBitDoBatteryProtocol.TryParse(report, 0x6003, out percent, out charging));
+        Assert.Equal(0, percent);
+        Assert.True(charging);
+
+        Assert.False(EightBitDoBatteryProtocol.CanReadPercent(0x301C));
+        Assert.True(EightBitDoBatteryProtocol.Matches(0x2DC8, 0x301C));
+    }
+
+    [Fact]
+    public void Sony_pulse_inzone_and_buds_reject_unsafe_replies()
+    {
+        byte[] pulse = [0xB0, 0x00, 0x00, 0x50, 0x08, 0x00, 0x00, 0x00];
+        Assert.True(SonyPulse3dProtocol.TryParse(pulse, out var pulsePercent, out var pulseCharging, out var connected));
+        Assert.Equal(80, pulsePercent);
+        Assert.False(pulseCharging);
+        Assert.True(connected);
+
+        pulse[3] = 0x80;
+        Assert.True(SonyPulse3dProtocol.TryParse(pulse, out pulsePercent, out pulseCharging, out connected));
+        Assert.Null(pulsePercent);
+        Assert.True(pulseCharging);
+
+        pulse[3] = 0x50;
+        pulse[4] = 0x00;
+        Assert.True(SonyPulse3dProtocol.TryParse(pulse, out pulsePercent, out _, out connected));
+        Assert.False(connected);
+        Assert.Null(pulsePercent);
+
+        pulse[4] = 0x08;
+        pulse[3] = 0x81;
+        Assert.False(SonyPulse3dProtocol.TryParse(pulse, out _, out _, out _));
+
+        var query = SonyInzoneProtocol.BatteryQuery(2);
+        Assert.Equal(new byte[] { 0x02, 0x0C, 0x01, 0x00, 0xFC, 0x08, 0x96, 0xC3, 0x41, 0x04, 0x01, 0x02, 0x00, 0xA1 }, query[..14]);
+
+        var reply = new byte[64];
+        reply[0] = 0x02;
+        reply[1] = 14;
+        reply[2] = 0x04;
+        reply[3] = 0xFF;
+        reply[5] = 0x00;
+        reply[6] = 0x96;
+        reply[7] = 0xC3;
+        reply[8] = 0x14;
+        reply[9] = 0x04;
+        reply[10] = 0x10;
+        reply[11] = 0x02;
+        reply[13] = 0x01;
+        reply[14] = 0x3D;
+        var sum = 0;
+        for (var i = 5; i <= 14; i++)
+            sum += reply[i];
+        reply[15] = (byte)sum;
+        Assert.True(SonyInzoneProtocol.TryParseBattery(reply, 2, out var inzone, out var inzoneCharging));
+        Assert.Equal(61, inzone);
+        Assert.True(inzoneCharging);
+
+        reply[14] = 0xFF;
+        sum = 0;
+        for (var i = 5; i <= 14; i++)
+            sum += reply[i];
+        reply[15] = (byte)sum;
+        Assert.False(SonyInzoneProtocol.TryParseBattery(reply, 2, out _, out _));
+
+        reply[14] = 0x3D;
+        reply[15] ^= 0x01;
+        Assert.False(SonyInzoneProtocol.TryParseBattery(reply, 2, out _, out _));
+
+        var buds = new byte[20];
+        buds[0] = 0x02;
+        buds[1] = 0x12;
+        buds[2] = 0x04;
+        buds[14] = 70;
+        buds[16] = 55;
+        buds[19] = (byte)((70 + 55 + 117) & 0xFF);
+        Assert.True(SonyInzoneBudsProtocol.TryParse(buds, out var budsPercent));
+        Assert.Equal(55, budsPercent);
+        buds[19] ^= 0x01;
+        Assert.False(SonyInzoneBudsProtocol.TryParse(buds, out _));
+        buds[16] = 101;
+        buds[19] = (byte)((70 + 101 + 117) & 0xFF);
+        Assert.False(SonyInzoneBudsProtocol.TryParse(buds, out _));
+    }
+
+    [Fact]
+    public void Nintendo_controllers_are_recognized_without_a_percent_parser()
+    {
+        Assert.True(NintendoSwitchBatteryProtocol.Matches(0x057E, 0x2006));
+        Assert.True(NintendoSwitchBatteryProtocol.Matches(0x057E, 0x2069));
+        Assert.False(NintendoSwitchBatteryProtocol.Matches(0x057E, 0x2017));
+        Assert.Contains(0x0A62, CorsairBatteryProtocol.VirtuosoPids);
+        Assert.Equal(0x08, CorsairBatteryProtocol.VirtuosoTarget(0x0A62));
+        Assert.Equal(0x09, CorsairBatteryProtocol.VirtuosoTarget(0x0A64));
+        Assert.True(CorsairBatteryProtocol.IsKnown(0x2A02));
+        Assert.True(GamingDeviceCatalog.IsHyperXFlight(0x0951, 0x16C4));
+        Assert.True(GamingDeviceCatalog.IsLogitechProX2(0x046D, 0x0AF7));
     }
 
     [Fact]
