@@ -184,6 +184,45 @@ public class ProtocolTests
     }
 
     [Fact]
+    public void Telink_keyboard_accepts_confirmed_61_percent_and_rejects_junk()
+    {
+        var query = TelinkKeyboardBatteryProtocol.BatteryQuery();
+        Assert.Equal(64, query.Length);
+        Assert.Equal(new byte[] { 0x04, 0x20, 0x00, 0x1A, 0x06 }, query[..5]);
+        Assert.All(query[5..], b => Assert.Equal(0, b));
+
+        byte[] confirmed = [0x04, 0x20, 0x00, 0x1A, 0x06, 0x00, 0x00, 0x00, 0x3D, 0x00];
+        Assert.True(TelinkKeyboardBatteryProtocol.TryParse(confirmed, out var percent, out var charging));
+        Assert.Equal(61, percent);
+        Assert.False(charging);
+
+        byte[] junk = [0x04, 0xAA, 0x00, 0xAA, 0x00, 0x00, 0x00, 0x00, 0xFF, 0x00];
+        Assert.False(TelinkKeyboardBatteryProtocol.TryParse(junk, out _, out _));
+
+        Assert.True(TelinkKeyboardBatteryProtocol.IsQueryEcho(query));
+        Assert.False(TelinkKeyboardBatteryProtocol.IsQueryEcho(confirmed));
+        Assert.False(TelinkKeyboardBatteryProtocol.TryParse(query, out _, out _));
+
+        byte[] zero = [0x04, 0x20, 0x00, 0x1A, 0x06, 0x00, 0x00, 0x00, 0x00, 0x00];
+        Assert.False(TelinkKeyboardBatteryProtocol.TryParse(zero, out _, out _));
+        byte[] full = [0x04, 0x20, 0x00, 0x1A, 0x06, 0x00, 0x00, 0x00, 0x65, 0x00];
+        Assert.False(TelinkKeyboardBatteryProtocol.TryParse(full, out _, out _));
+
+        byte[] chargingReply = [0x04, 0x20, 0x00, 0x1A, 0x06, 0x00, 0x00, 0x00, 0x3D, 0x02];
+        Assert.True(TelinkKeyboardBatteryProtocol.TryParse(chargingReply, out _, out var onCable));
+        Assert.True(onCable);
+
+        byte[] unknownState = [0x04, 0x20, 0x00, 0x1A, 0x06, 0x00, 0x00, 0x00, 0x3D, 0x01];
+        Assert.True(TelinkKeyboardBatteryProtocol.TryParse(unknownState, out var kept, out var unknown));
+        Assert.Equal(61, kept);
+        Assert.Null(unknown);
+
+        Assert.True(TelinkKeyboardBatteryProtocol.Matches(0x05AC, 0x024F));
+        Assert.True(TelinkKeyboardBatteryProtocol.Matches(0x05AC, 0x0256));
+        Assert.False(TelinkKeyboardBatteryProtocol.Matches(0x05AC, 0x024E));
+    }
+
+    [Fact]
     public void Undocumented_user_devices_stay_visible_without_a_percent()
     {
         Assert.True(WirelessPresence.ShouldShow(0x05AC, 0x024F, "Wireless Gaming Keyboard", DeviceKind.Keyboard, false, false));

@@ -679,6 +679,60 @@ public static class GloriousBatteryProtocol
     }
 }
 
+/// <summary>
+/// Battery query confirmed on receiver 05AC:024F, collection FF1C:0092.
+/// The same collection is used for 05AC:0256 when it is present.
+/// Only the battery query is sent.
+/// </summary>
+public static class TelinkKeyboardBatteryProtocol
+{
+    public const int ReportLength = 64;
+    public const int UsagePage = 0xFF1C;
+    public const int UsageId = 0x0092;
+
+    public static bool Matches(int vendorId, int productId) =>
+        vendorId == 0x05AC && productId is 0x024F or 0x0256;
+
+    public static byte[] BatteryQuery()
+    {
+        var report = new byte[ReportLength];
+        report[0] = 0x04;
+        report[3] = 0x1A;
+        report[4] = 0x06;
+        report[1] = (byte)(report[3] + report[4]);
+        return report;
+    }
+
+    public static bool IsQueryEcho(ReadOnlySpan<byte> reply)
+    {
+        var query = BatteryQuery();
+        if (reply.Length < query.Length)
+            return false;
+        return reply[..query.Length].SequenceEqual(query);
+    }
+
+    public static bool TryParse(ReadOnlySpan<byte> reply, out int percent, out bool? charging)
+    {
+        percent = 0;
+        charging = null;
+        if (reply.Length < 10)
+            return false;
+        if (reply[0] != 0x04 || reply[1] != 0x20 || reply[2] != 0x00 || reply[3] != 0x1A || reply[4] != 0x06 || reply[5] != 0x00)
+            return false;
+        if (reply[8] is < 1 or > 100)
+            return false;
+
+        percent = reply[8];
+        charging = reply[9] switch
+        {
+            0 => false,
+            2 => true,
+            _ => null
+        };
+        return true;
+    }
+}
+
 public static class RazerClassicCatalog
 {
     // Transaction ids from OpenRazer razermouse_driver.c and razerkbd_driver.c charge_level.

@@ -53,6 +53,8 @@ internal static class HidBatteryScanner
                     observation = Prefer(ReadCorsair(list, name), observation);
                 else if (sample.VendorID == 0x054C)
                     observation = Prefer(ReadPlayStation(list, name), observation);
+                else if (TelinkKeyboardBatteryProtocol.Matches(sample.VendorID, sample.ProductID))
+                    observation = Prefer(ReadTelinkKeyboard(list, name), observation);
                 else if (!WirelessPresence.IsKnownUndocumented(sample.VendorID, sample.ProductID)
                          && sample.VendorID != 0x2EA8)
                     observation = Prefer(ReadCompx(list, name) ?? ReadSonix(list, name) ?? ReadByKeyboard(list, name), observation);
@@ -978,6 +980,46 @@ internal static class HidBatteryScanner
             {
                 // next
             }
+        }
+
+        return null;
+    }
+
+    private static DeviceObservation? ReadTelinkKeyboard(List<HidDevice> devices, string name)
+    {
+        var coll = devices.FirstOrDefault(d =>
+            HasUsagePair(d, TelinkKeyboardBatteryProtocol.UsagePage, TelinkKeyboardBatteryProtocol.UsageId)
+            && SafeInputLength(d) >= TelinkKeyboardBatteryProtocol.ReportLength
+            && SafeOutputLength(d) >= TelinkKeyboardBatteryProtocol.ReportLength);
+        if (coll is null)
+            return null;
+
+        try
+        {
+            using var stream = coll.Open();
+            stream.ReadTimeout = 800;
+            stream.WriteTimeout = 500;
+            Drain(stream);
+            Write(stream, TelinkKeyboardBatteryProtocol.BatteryQuery());
+            var buf = new byte[Math.Max(TelinkKeyboardBatteryProtocol.ReportLength, coll.GetMaxInputReportLength())];
+            for (var attempt = 0; attempt < 6; attempt++)
+            {
+                int read;
+                try { read = stream.Read(buf); }
+                catch { continue; }
+                if (read <= 0)
+                    continue;
+                var reply = buf.AsSpan(0, read);
+                if (TelinkKeyboardBatteryProtocol.IsQueryEcho(reply))
+                    continue;
+                if (!TelinkKeyboardBatteryProtocol.TryParse(reply, out var percent, out var charging))
+                    continue;
+                return Obs(coll, name, DeviceKind.Keyboard, percent, charging, "telink-keyboard");
+            }
+        }
+        catch
+        {
+            return null;
         }
 
         return null;
