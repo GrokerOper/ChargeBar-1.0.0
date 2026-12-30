@@ -41,6 +41,7 @@ public sealed class SettingsStore
             var json = File.ReadAllText(FilePath);
             var settings = JsonSerializer.Deserialize<AppSettings>(json, JsonOptions) ?? new AppSettings();
             settings.Theme ??= new ThemeSettings();
+            ThemePresets.NormalizeLoaded(settings.Theme);
             settings.Devices ??= new Dictionary<string, DeviceOverride>(StringComparer.OrdinalIgnoreCase);
             settings.Remembered ??= new List<KnownDevice>();
             settings.PollSeconds = Math.Clamp(settings.PollSeconds, 3, 120);
