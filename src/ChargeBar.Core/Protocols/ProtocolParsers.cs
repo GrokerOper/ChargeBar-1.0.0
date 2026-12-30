@@ -208,20 +208,38 @@ public static class BlackShark2020Protocol
 
 public static class ArdorTierProtocol
 {
-    public static int? Decode(ReadOnlySpan<byte> report)
+    public static int? Decode(ReadOnlySpan<byte> report) => Decode(report, out _);
+
+    public static int? Decode(ReadOnlySpan<byte> report, out bool? charging)
     {
-        if (report.Length < 4)
+        charging = null;
+        if (report.Length >= 6 && report[0] != 0x03 && report[1] == 0x03)
+            report = report[1..];
+        if (report.Length < 5 || report[0] != 0x03)
             return null;
-        if (report[0] != 0x03 || report[1] != 0x00)
-            return null;
-        return (report[3] >> 4) switch
+
+        // ARDOR Fury и похожие приёмники: 03 00 40, заряд четвертями в старшем полубайте.
+        if (report[1] == 0x00)
         {
-            0x1 => 25,
-            0x3 => 50,
-            0x7 => 75,
-            0xF => 100,
-            _ => null
-        };
+            return (report[3] >> 4) switch
+            {
+                0x1 => 25,
+                0x3 => 50,
+                0x7 => 75,
+                0xF => 100,
+                _ => null
+            };
+        }
+
+        // Обычный приёмник Xenta/ARDOR: 03 <модель> 40 <состояние> <процент>.
+        if (report[2] is not (0x40 or 0x41 or 0x43))
+            return null;
+        var percent = report[4];
+        if (percent is < 1 or > 100)
+            return null;
+        if (report[3] <= 0x0F)
+            charging = report[3] == 0x03 || (report[3] & 0x02) != 0;
+        return percent;
     }
 }
 
@@ -257,13 +275,20 @@ public static class SinoWealthProtocol
     public static byte[] LinkQuery() => [0x05, 0x80, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00];
     public static byte[] BatteryQuery() => [0x05, 0x90, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00];
 
-    public static bool LinkReady(ReadOnlySpan<byte> reply) =>
-        reply.Length >= 3 && reply[0] == 0x05 && reply[1] == 0x80 && reply[2] == 0x01;
+    public static bool LinkReady(ReadOnlySpan<byte> reply)
+    {
+        var data = Normalize(reply);
+        return data.Length >= 3 && data[0] == 0x05 && data[1] == 0x80 && data[2] == 0x01;
+    }
+
+    private static ReadOnlySpan<byte> Normalize(ReadOnlySpan<byte> reply) =>
+        reply.Length >= 9 && reply[0] != 0x05 && reply[1] == 0x05 ? reply[1..] : reply;
 
     public static bool TryParseBattery(ReadOnlySpan<byte> reply, out int percent, out bool charging)
     {
         percent = 0;
         charging = false;
+        reply = Normalize(reply);
         if (reply.Length < 4 || reply[0] != 0x05 || reply[1] != 0x90)
             return false;
         if (reply[2] == 0x10)

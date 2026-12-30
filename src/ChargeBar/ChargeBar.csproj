@@ -8,6 +8,7 @@
     <ApplicationManifest>app.manifest</ApplicationManifest>
     <AvaloniaUseCompiledBindingsByDefault>false</AvaloniaUseCompiledBindingsByDefault>
     <BuiltInComInteropSupport>true</BuiltInComInteropSupport>
+    <ApplicationIcon>chargebar.ico</ApplicationIcon>
     <ApplicationTitle>ChargeBar</ApplicationTitle>
     <Product>ChargeBar</Product>
     <AssemblyName>ChargeBar</AssemblyName>

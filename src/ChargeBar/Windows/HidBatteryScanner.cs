@@ -8,7 +8,7 @@ namespace ChargeBar.Windows;
 [SupportedOSPlatform("windows")]
 internal static class HidBatteryScanner
 {
-    private static readonly HashSet<int> BlackSharkPaPids = [0x0555, 0x0556, 0x0583, 0x0A49];
+    private static readonly HashSet<int> BlackSharkPaPids = [0x0555, 0x0556, 0x0557, 0x0583, 0x0A49];
     private static readonly HashSet<int> BlackSharkMediaTekPids = [0x0565, 0x056E, 0x056C, 0x056B, 0x057A, 0x0577, 0x0A55, 0x0A4E];
     private static readonly HashSet<int> BlackShark2020Pids = [0x0528, 0x0527];
 
@@ -27,7 +27,7 @@ internal static class HidBatteryScanner
 
         var claimed = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
 
-        foreach (var group in devices.GroupBy(d => $"{d.VendorID:X4}:{d.ProductID:X4}:{SafeSerial(d)}"))
+        foreach (var group in devices.GroupBy(GroupKey))
         {
             var list = group.ToList();
             var sample = list[0];
@@ -40,7 +40,7 @@ internal static class HidBatteryScanner
                     observation = ReadRazer(list, name);
                 else if (sample.VendorID == 0x046D)
                     observation = ReadLogitech(list, name);
-                else if (sample.VendorID == 0x1D57 && sample.ProductID is 0xFA60 or 0xFA65)
+                else if (sample.VendorID == 0x1D57)
                     observation = ReadArdorReceiver(list, name);
                 else if (sample.VendorID == 0x258A)
                     observation = ReadSinoWealth(list, name);
@@ -80,20 +80,34 @@ internal static class HidBatteryScanner
         var pid = sample.ProductID;
         var friendly = FriendlyName(sample, name);
 
-        if (BlackSharkPaPids.Contains(pid))
-        {
-            var vendor = devices.FirstOrDefault(d => HasUsage(d, 0xFF00) && d.GetMaxOutputReportLength() >= 64)
-                         ?? devices.FirstOrDefault(d => d.GetMaxOutputReportLength() >= 64);
-            if (vendor is not null && TryPa(vendor, out var percent, out var charging))
-                return Obs(sample, friendly, DeviceKind.Headset, percent, charging, "razer-pa");
-        }
+        var blackShark = friendly.Contains("BlackShark", StringComparison.OrdinalIgnoreCase)
+                         || name.Contains("BlackShark", StringComparison.OrdinalIgnoreCase);
 
         if (BlackSharkMediaTekPids.Contains(pid))
         {
-            var vendor = devices.FirstOrDefault(d => HasUsage(d, 0xFF14) && d.GetMaxOutputReportLength() >= 64)
-                         ?? devices.FirstOrDefault(d => d.GetMaxOutputReportLength() >= 64);
-            if (vendor is not null && TryMediaTek(vendor, out var percent, out var charging))
-                return Obs(sample, friendly, DeviceKind.Headset, percent, charging, "razer-mediatek");
+            foreach (var vendor in VendorCollections(devices, 0xFF14))
+            {
+                if (TryMediaTek(vendor, out var percent, out var charging))
+                    return Obs(sample, friendly, DeviceKind.Headset, percent, charging, "razer-mediatek");
+            }
+        }
+
+        if (BlackSharkPaPids.Contains(pid) || blackShark)
+        {
+            foreach (var vendor in VendorCollections(devices, 0xFF00))
+            {
+                if (TryPa(vendor, out var percent, out var charging))
+                    return Obs(sample, friendly, DeviceKind.Headset, percent, charging, "razer-pa");
+            }
+        }
+
+        if (blackShark && !BlackSharkMediaTekPids.Contains(pid))
+        {
+            foreach (var vendor in VendorCollections(devices, 0xFF14))
+            {
+                if (TryMediaTek(vendor, out var percent, out var charging))
+                    return Obs(sample, friendly, DeviceKind.Headset, percent, charging, "razer-mediatek");
+            }
         }
 
         if (BlackShark2020Pids.Contains(pid))
@@ -121,33 +135,93 @@ internal static class HidBatteryScanner
         return null;
     }
 
+    private static IEnumerable<HidDevice> VendorCollections(List<HidDevice> devices, int usagePage)
+    {
+        var matched = devices.Where(d => SafeOutputLength(d) >= 64 && HasUsage(d, usagePage)).ToList();
+        if (matched.Count > 0)
+            return matched;
+        return devices.Where(d => SafeOutputLength(d) >= 64);
+    }
+
+    private static int SafeOutputLength(HidDevice device)
+    {
+        try { return device.GetMaxOutputReportLength(); }
+        catch { return 0; }
+    }
+
     private static bool TryPa(HidDevice device, out int percent, out bool? charging)
     {
         percent = 0;
         charging = null;
         using var stream = device.Open();
-        stream.ReadTimeout = 350;
-        stream.WriteTimeout = 350;
+        stream.ReadTimeout = 80;
+        stream.WriteTimeout = 500;
+        Drain(stream);
         Write(stream, BlackSharkPaProtocol.RemoteMode(true));
         Thread.Sleep(40);
-        Write(stream, BlackSharkPaProtocol.RemoteMode(true));
-        Thread.Sleep(40);
-        Write(stream, BlackSharkPaProtocol.Query(0x21));
-        var battery = 0;
-        if (!ReadUntil(stream, buf => BlackSharkPaProtocol.TryParseReply(buf, 0x21, out battery), 6))
+        try
         {
-            Write(stream, BlackSharkPaProtocol.RemoteMode(false));
-            return false;
+            if (!QueryPa(stream, 0x21, out percent))
+                return false;
+            if (QueryPa(stream, 0x2A, out var chargeFlag))
+                charging = chargeFlag != 0;
+            return true;
         }
-        percent = battery;
+        finally
+        {
+            try { Write(stream, BlackSharkPaProtocol.RemoteMode(false)); }
+            catch { /* headset stays usable even if the mode switch is late */ }
+        }
+    }
 
-        Write(stream, BlackSharkPaProtocol.Query(0x2A));
-        var chargeFlag = 0;
-        if (ReadUntil(stream, buf => BlackSharkPaProtocol.TryParseReply(buf, 0x2A, out chargeFlag), 4))
-            charging = chargeFlag != 0;
+    private static bool QueryPa(HidStream stream, byte command, out int value)
+    {
+        value = 0;
+        for (var attempt = 0; attempt < 3; attempt++)
+        {
+            Write(stream, BlackSharkPaProtocol.RemoteMode(true));
+            Thread.Sleep(35);
+            Write(stream, BlackSharkPaProtocol.Query(command));
+            var until = DateTime.UtcNow.AddMilliseconds(400);
+            while (DateTime.UtcNow < until)
+            {
+                var buf = new byte[Math.Max(64, stream.Device.GetMaxInputReportLength())];
+                int read;
+                try { read = stream.Read(buf); }
+                catch { continue; }
+                if (read <= 0)
+                    continue;
+                if (BlackSharkPaProtocol.TryParseReply(buf.AsSpan(0, read), command, out value))
+                    return true;
+            }
+        }
+        return false;
+    }
 
-        Write(stream, BlackSharkPaProtocol.RemoteMode(false));
-        return true;
+    private static void Drain(HidStream stream)
+    {
+        var buf = new byte[Math.Max(64, stream.Device.GetMaxInputReportLength())];
+        var previous = stream.ReadTimeout;
+        stream.ReadTimeout = 20;
+        try
+        {
+            for (var i = 0; i < 12; i++)
+            {
+                try
+                {
+                    if (stream.Read(buf) <= 0)
+                        break;
+                }
+                catch
+                {
+                    break;
+                }
+            }
+        }
+        finally
+        {
+            stream.ReadTimeout = previous;
+        }
     }
 
     private static bool TryMediaTek(HidDevice device, out int percent, out bool? charging)
@@ -281,64 +355,101 @@ internal static class HidBatteryScanner
         return false;
     }
 
+    private static readonly Dictionary<string, (int Percent, bool? Charging, DateTime At)> ArdorCache = new(StringComparer.OrdinalIgnoreCase);
+
     private static DeviceObservation? ReadArdorReceiver(List<HidDevice> devices, string name)
     {
-        var battery = devices.FirstOrDefault(d => HasUsage(d, 0x000A) && d.GetMaxInputReportLength() >= 5);
-        if (battery is null)
+        var collections = devices
+            .Where(d => SafeInputLength(d) >= 5)
+            .OrderByDescending(d => HasUsage(d, 0x000A))
+            .ThenBy(d => SafeInputLength(d))
+            .ToList();
+        if (collections.Count == 0)
             return null;
 
+        var sample = collections[0];
+        var cacheKey = StableId(sample);
         int? confirmed = null;
-        int? candidate = null;
-        var votes = 0;
-        try
+        bool? charging = null;
+        foreach (var battery in collections)
         {
-            using var stream = battery.Open();
-            stream.ReadTimeout = 200;
-            var until = DateTime.UtcNow.AddMilliseconds(1600);
-            var buf = new byte[Math.Max(8, battery.GetMaxInputReportLength())];
-            while (DateTime.UtcNow < until)
+            if (!HasUsage(battery, 0x000A) && SafeInputLength(battery) > 8)
+                continue;
+            try
             {
-                int read;
-                try { read = stream.Read(buf); }
-                catch { break; }
-                if (read < 4) continue;
-                var pct = ArdorTierProtocol.Decode(buf.AsSpan(0, read));
-                if (pct is null) continue;
-                if (candidate == pct) votes++;
-                else { candidate = pct; votes = 1; }
-                if (votes >= 2) { confirmed = pct; break; }
+                using var stream = battery.Open();
+                stream.ReadTimeout = 250;
+                var until = DateTime.UtcNow.AddMilliseconds(2800);
+                var buf = new byte[Math.Max(8, battery.GetMaxInputReportLength())];
+                while (DateTime.UtcNow < until)
+                {
+                    int read;
+                    try { read = stream.Read(buf); }
+                    catch { break; }
+                    if (read < 5) continue;
+                    var pct = ArdorTierProtocol.Decode(buf.AsSpan(0, read), out var flag);
+                    if (pct is null) continue;
+                    confirmed = pct;
+                    charging = flag;
+                    sample = battery;
+                    break;
+                }
             }
+            catch
+            {
+                // receiver busy, try the next collection
+            }
+
+            if (confirmed is not null)
+                break;
         }
-        catch
+
+        if (confirmed is int fresh)
         {
-            // receiver busy
+            ArdorCache[cacheKey] = (fresh, charging, DateTime.UtcNow);
+        }
+        else if (ArdorCache.TryGetValue(cacheKey, out var cached) && DateTime.UtcNow - cached.At < TimeSpan.FromSeconds(45))
+        {
+            confirmed = cached.Percent;
+            charging = cached.Charging;
         }
 
         var label = name.Contains("ARDOR", StringComparison.OrdinalIgnoreCase) || name.Contains("Spirit", StringComparison.OrdinalIgnoreCase)
             ? name
             : "ARDOR 2.4G";
-        return Obs(battery, label, DeviceKindClassifier.FromName(label, DeviceKind.Keyboard), confirmed, null, "ardor-tier");
+        return Obs(sample, label, DeviceKindClassifier.FromName(label, DeviceKind.Keyboard), confirmed, charging, "ardor-tier");
+    }
+
+    private static int SafeInputLength(HidDevice device)
+    {
+        try { return device.GetMaxInputReportLength(); }
+        catch { return 0; }
     }
 
     private static DeviceObservation? ReadSinoWealth(List<HidDevice> devices, string name)
     {
-        foreach (var device in devices.Where(d => d.GetMaxFeatureReportLength() == 8 && HasUsage(d, 0xFF00)))
+        foreach (var device in devices.Where(d => d.GetMaxFeatureReportLength() is >= 8 and <= 9 && HasUsage(d, 0xFF00)))
         {
             try
             {
                 using var stream = device.Open();
-                stream.SetFeature(SinoWealthProtocol.LinkQuery());
+                var size = Math.Max(8, device.GetMaxFeatureReportLength());
+                var linkQuery = new byte[size];
+                SinoWealthProtocol.LinkQuery().CopyTo(linkQuery, 0);
+                stream.SetFeature(linkQuery);
                 Thread.Sleep(100);
-                var link = new byte[8];
+                var link = new byte[size];
                 stream.GetFeature(link);
                 if (!SinoWealthProtocol.LinkReady(link))
                     continue;
-                stream.SetFeature(SinoWealthProtocol.BatteryQuery());
+                var batteryQuery = new byte[size];
+                SinoWealthProtocol.BatteryQuery().CopyTo(batteryQuery, 0);
+                stream.SetFeature(batteryQuery);
                 Thread.Sleep(100);
-                var reply = new byte[8];
+                var reply = new byte[size];
                 stream.GetFeature(reply);
                 if (SinoWealthProtocol.TryParseBattery(reply, out var percent, out var charging))
-                    return Obs(device, name, DeviceKindClassifier.FromName(name, DeviceKind.Mouse), percent, charging, "sinowealth");
+                    return Obs(device, name, DeviceKindClassifier.FromName(name, DeviceKind.Keyboard), percent, charging, "sinowealth");
             }
             catch
             {
@@ -408,6 +519,14 @@ internal static class HidBatteryScanner
         Source = source,
         HardwareKey = StableId(device)
     };
+
+    private static string GroupKey(HidDevice device)
+    {
+        // У BlackShark и приёмника ARDOR коллекции одного устройства могут не делить серийный номер.
+        if (device.VendorID is 0x1532 or 0x1D57)
+            return $"{device.VendorID:X4}:{device.ProductID:X4}";
+        return $"{device.VendorID:X4}:{device.ProductID:X4}:{SafeSerial(device)}";
+    }
 
     private static string StableId(HidDevice device)
     {

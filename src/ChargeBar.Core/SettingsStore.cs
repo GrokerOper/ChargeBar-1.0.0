@@ -5,6 +5,7 @@ namespace ChargeBar.Core;
 
 public sealed class SettingsStore
 {
+    private readonly object _gate = new();
     private static readonly JsonSerializerOptions JsonOptions = new()
     {
         WriteIndented = true,
@@ -55,11 +56,14 @@ public sealed class SettingsStore
 
     public void Save(AppSettings settings)
     {
-        Directory.CreateDirectory(DirectoryPath);
-        var json = JsonSerializer.Serialize(settings, JsonOptions);
-        var temp = FilePath + ".tmp";
-        File.WriteAllText(temp, json);
-        File.Copy(temp, FilePath, overwrite: true);
-        File.Delete(temp);
+        lock (_gate)
+        {
+            Directory.CreateDirectory(DirectoryPath);
+            var json = JsonSerializer.Serialize(settings, JsonOptions);
+            var temp = FilePath + ".tmp";
+            File.WriteAllText(temp, json);
+            File.Copy(temp, FilePath, overwrite: true);
+            File.Delete(temp);
+        }
     }
 }

@@ -126,10 +126,10 @@ public sealed class SettingsWindow : Window
         panel.Children.Add(ColorRow("Средний заряд", s.Theme.Mid, v => Program.Settings.Theme.Mid = v));
         panel.Children.Add(ColorRow("Высокий заряд", s.Theme.High, v => Program.Settings.Theme.High = v));
         panel.Children.Add(ColorRow("Зарядка", s.Theme.Charging, v => Program.Settings.Theme.Charging = v));
-        panel.Children.Add(SliderRow("Прозрачность", 0.3, 1, s.Theme.Opacity, v => Program.Settings.Theme.Opacity = v));
-        panel.Children.Add(SliderRow("Скругление", 0, 20, s.Theme.CornerRadius, v => Program.Settings.Theme.CornerRadius = v));
-        panel.Children.Add(SliderRow("Масштаб", 0.7, 1.8, s.Theme.Scale, v => Program.Settings.Theme.Scale = v));
-        panel.Children.Add(SliderRow("Размер шрифта", 9, 20, s.Theme.FontSize, v => Program.Settings.Theme.FontSize = v));
+        panel.Children.Add(SliderRow("Прозрачность, %", 30, 100, Math.Round(s.Theme.Opacity * 100), v => Program.Settings.Theme.Opacity = v / 100));
+        panel.Children.Add(SliderRow("Скругление", 0, 20, Math.Round(s.Theme.CornerRadius), v => Program.Settings.Theme.CornerRadius = v));
+        panel.Children.Add(SliderRow("Масштаб, %", 70, 180, Math.Round(s.Theme.Scale * 100), v => Program.Settings.Theme.Scale = v / 100));
+        panel.Children.Add(SliderRow("Размер шрифта", 9, 20, Math.Round(s.Theme.FontSize), v => Program.Settings.Theme.FontSize = v));
         panel.Children.Add(SliderRow("Порог низкого заряда", 5, 40, s.LowThreshold, v => s.LowThreshold = (int)v));
         panel.Children.Add(Toggle("Рамка", s.Theme.ShowBorder, v => Program.Settings.Theme.ShowBorder = v));
 
@@ -180,7 +180,6 @@ public sealed class SettingsWindow : Window
             if (ov.Nickname == value)
                 return;
             ov.Nickname = value;
-            Program.Store.Save(Program.Settings);
             SettingsChanged?.Invoke();
         };
         stack.Children.Add(nick);
@@ -262,14 +261,36 @@ public sealed class SettingsWindow : Window
 
     private Control SliderRow(string text, double min, double max, double value, Action<double> set)
     {
-        var slider = new Slider { Minimum = min, Maximum = max, Value = value };
-        var label = Label($"{text}: {value:0.##}");
-        slider.PropertyChanged += (_, e) =>
+        var start = Math.Round(Math.Clamp(value, min, max));
+        var slider = new Slider
         {
-            if (e.Property != Slider.ValueProperty)
+            Minimum = min,
+            Maximum = max,
+            Value = start,
+            TickFrequency = 1,
+            IsSnapToTickEnabled = true,
+            SmallChange = 1,
+            LargeChange = 1
+        };
+        var label = Label($"{text}: {start:0}");
+        var snapping = false;
+        double? last = start;
+        slider.ValueChanged += (_, e) =>
+        {
+            if (snapping)
                 return;
-            set(slider.Value);
-            label.Text = $"{text}: {slider.Value:0.##}";
+            var stepped = Math.Clamp(Math.Round(e.NewValue), min, max);
+            if (Math.Abs(e.NewValue - stepped) > 0.001)
+            {
+                snapping = true;
+                slider.Value = stepped;
+                snapping = false;
+            }
+            if (last == stepped)
+                return;
+            last = stepped;
+            set(stepped);
+            label.Text = $"{text}: {stepped:0}";
             SettingsChanged?.Invoke();
         };
         var stack = new StackPanel { Spacing = 2 };

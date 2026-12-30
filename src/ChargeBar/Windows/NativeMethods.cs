@@ -32,14 +32,20 @@ internal static class NativeMethods
         public uint Pid;
     }
 
-    [StructLayout(LayoutKind.Sequential)]
+    // 64-bit Windows ожидает ровно 32 байта: GUID выравнивается по 4, указатель по 8.
+    [StructLayout(LayoutKind.Explicit, Size = 32)]
     public struct SP_DEVINFO_DATA
     {
-        public uint cbSize;
-        public Guid ClassGuid;
-        public uint DevInst;
-        public IntPtr Reserved;
+        [FieldOffset(0)] public uint cbSize;
+        [FieldOffset(4)] public Guid ClassGuid;
+        [FieldOffset(20)] public uint DevInst;
+        [FieldOffset(24)] public IntPtr Reserved;
     }
+
+    public static SP_DEVINFO_DATA CreateDeviceInfo() => new()
+    {
+        cbSize = IntPtr.Size == 8 ? 32u : 28u
+    };
 
     public static readonly DEVPROPKEY BluetoothBattery = new()
     {
@@ -79,6 +85,14 @@ internal static class NativeMethods
 
     [DllImport("setupapi.dll", SetLastError = true)]
     public static extern bool SetupDiEnumDeviceInfo(IntPtr deviceInfoSet, uint memberIndex, ref SP_DEVINFO_DATA deviceInfoData);
+
+    [DllImport("setupapi.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+    public static extern bool SetupDiOpenDeviceInfo(
+        IntPtr deviceInfoSet,
+        string deviceInstanceId,
+        IntPtr hwndParent,
+        int openFlags,
+        ref SP_DEVINFO_DATA deviceInfoData);
 
     [DllImport("setupapi.dll", SetLastError = true)]
     public static extern bool SetupDiDestroyDeviceInfoList(IntPtr deviceInfoSet);

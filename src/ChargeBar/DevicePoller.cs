@@ -9,6 +9,7 @@ internal sealed class DevicePoller
     private readonly object _gate = new();
     private CancellationTokenSource? _cts;
     private readonly DemoScanner _demoScanner = new();
+    private int _scanning;
 
     public DevicePoller(bool demo)
     {
@@ -46,6 +47,21 @@ internal sealed class DevicePoller
 
     private void Tick()
     {
+        if (Interlocked.Exchange(ref _scanning, 1) == 1)
+            return;
+
+        try
+        {
+            TickCore();
+        }
+        finally
+        {
+            Interlocked.Exchange(ref _scanning, 0);
+        }
+    }
+
+    private void TickCore()
+    {
         IReadOnlyList<DeviceObservation> observations;
         try
         {
@@ -62,12 +78,36 @@ internal sealed class DevicePoller
             _registry.ApplyObservations(observations, DateTimeOffset.Now, Program.Settings.KeepOfflineDevices);
             _registry.ApplyOverrides(Program.Settings.Devices);
             snapshot = _registry.Snapshot();
-            Program.Settings.Remembered = _registry.ExportRemembered();
         }
 
-        try { Program.Store.Save(Program.Settings); } catch { /* disk busy */ }
+        lock (Program.SettingsGate)
+        {
+            Program.Settings.Remembered = snapshot.Select(CloneRemembered).ToList();
+            try { Program.Store.Save(Program.Settings); } catch { /* disk busy */ }
+        }
+
         Updated?.Invoke(snapshot);
     }
+
+    private static KnownDevice CloneRemembered(KnownDevice d) => new()
+    {
+        Id = d.Id,
+        Name = d.Name,
+        Nickname = d.Nickname,
+        Kind = d.Kind,
+        Transport = d.Transport,
+        Percent = d.Percent,
+        Charging = d.Charging,
+        State = d.State,
+        LastSeen = d.LastSeen,
+        LastBatteryAt = d.LastBatteryAt,
+        Source = d.Source,
+        HardwareKey = d.HardwareKey,
+        Hidden = d.Hidden,
+        Order = d.Order,
+        Icon = d.Icon,
+        CustomIconPath = d.CustomIconPath
+    };
 }
 
 internal sealed class DemoScanner

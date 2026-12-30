@@ -14,6 +14,7 @@ public partial class App : Application
     private SettingsWindow? _settings;
     private DevicePoller? _poller;
     private TrayIcon? _tray;
+    private DispatcherTimer? _saveTimer;
 
     public override void Initialize() => AvaloniaXamlLoader.Load(this);
 
@@ -22,6 +23,12 @@ public partial class App : Application
         if (ApplicationLifetime is IClassicDesktopStyleApplicationLifetime desktop)
         {
             desktop.ShutdownMode = ShutdownMode.OnExplicitShutdown;
+            desktop.Exit += (_, _) => SaveSettings(null, EventArgs.Empty);
+            Dispatcher.UIThread.UnhandledException += (_, e) =>
+            {
+                Program.WriteCrash(e.Exception);
+                e.Handled = true;
+            };
 
             if (Program.DemoMode)
             {
@@ -58,15 +65,40 @@ public partial class App : Application
         }
 
         _settings = new SettingsWindow();
+        _saveTimer ??= new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(350) };
+        _saveTimer.Tick -= SaveSettings;
+        _saveTimer.Tick += SaveSettings;
         _settings.SettingsChanged += () =>
         {
-            Program.Store.Save(Program.Settings);
-            AutoStart.Apply(Program.Settings.AutoStart);
-            _overlay?.ApplyChrome(Program.Settings);
-            _poller?.RefreshNow();
+            try
+            {
+                _overlay?.ApplyChrome(Program.Settings);
+            }
+            catch (Exception ex)
+            {
+                Program.WriteCrash(ex);
+            }
+
+            _saveTimer.Stop();
+            _saveTimer.Start();
         };
         _settings.Show();
         _poller?.RefreshNow();
+    }
+
+    private void SaveSettings(object? sender, EventArgs e)
+    {
+        _saveTimer?.Stop();
+        try
+        {
+            lock (Program.SettingsGate)
+                Program.Store.Save(Program.Settings);
+            AutoStart.Apply(Program.Settings.AutoStart);
+        }
+        catch (Exception ex)
+        {
+            Program.WriteCrash(ex);
+        }
     }
 
     private TrayIcon BuildTray()

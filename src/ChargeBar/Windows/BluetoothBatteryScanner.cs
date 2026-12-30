@@ -14,16 +14,26 @@ internal static class BluetoothBatteryScanner
     public static List<DeviceObservation> Scan()
     {
         var found = new Dictionary<string, DeviceObservation>(StringComparer.OrdinalIgnoreCase);
-        var set = NativeMethods.SetupDiGetClassDevs(IntPtr.Zero, null, IntPtr.Zero, NativeMethods.DIGCF_PRESENT | NativeMethods.DIGCF_ALLCLASSES);
+        foreach (var enumerator in new string?[] { null, "BTHENUM", "BTHLE", "BTHLEDEVICE" })
+            ScanEnumerator(enumerator, found);
+        return found.Values.ToList();
+    }
+
+    private static void ScanEnumerator(string? enumerator, Dictionary<string, DeviceObservation> found)
+    {
+        var set = NativeMethods.SetupDiGetClassDevs(IntPtr.Zero, enumerator, IntPtr.Zero, NativeMethods.DIGCF_PRESENT | NativeMethods.DIGCF_ALLCLASSES);
         if (set == IntPtr.Zero || set == new IntPtr(-1))
-            return [];
+            return;
 
         try
         {
             uint index = 0;
-            var info = new NativeMethods.SP_DEVINFO_DATA { cbSize = (uint)Marshal.SizeOf<NativeMethods.SP_DEVINFO_DATA>() };
-            while (NativeMethods.SetupDiEnumDeviceInfo(set, index++, ref info))
+            while (true)
             {
+                var info = NativeMethods.CreateDeviceInfo();
+                if (!NativeMethods.SetupDiEnumDeviceInfo(set, index++, ref info))
+                    break;
+
                 var id = ReadInstanceId(set, ref info);
                 if (string.IsNullOrWhiteSpace(id))
                     continue;
@@ -36,20 +46,16 @@ internal static class BluetoothBatteryScanner
                     continue;
 
                 var name = ReadString(set, ref info, NativeMethods.DeviceFriendlyName) ?? "Bluetooth device";
-                var percent = ReadByte(set, ref info, NativeMethods.BluetoothBattery);
+                var percent = ReadBattery(set, ref info, info.DevInst);
                 var connected = ReadBool(set, ref info, NativeMethods.DeviceIsConnected) ?? true;
                 var key = "bt:" + address.ToLowerInvariant();
 
                 if (found.TryGetValue(key, out var existing))
                 {
-                    if (existing.Percent is null && percent is not null)
-                    {
-                        found[key] = Clone(existing, name, percent, connected || existing.Connected);
-                    }
-                    else if (!string.IsNullOrWhiteSpace(name) && existing.Name.Contains("Hands-Free", StringComparison.OrdinalIgnoreCase))
-                    {
-                        found[key] = Clone(existing, name, existing.Percent ?? percent, connected || existing.Connected);
-                    }
+                    var betterName = PreferName(existing.Name, name);
+                    var betterPercent = existing.Percent ?? percent;
+                    if (betterPercent != existing.Percent || betterName != existing.Name)
+                        found[key] = Clone(existing, betterName, betterPercent, connected || existing.Connected);
                     continue;
                 }
 
@@ -74,8 +80,18 @@ internal static class BluetoothBatteryScanner
         {
             NativeMethods.SetupDiDestroyDeviceInfoList(set);
         }
+    }
 
-        return found.Values.ToList();
+    private static string PreferName(string current, string candidate)
+    {
+        if (string.IsNullOrWhiteSpace(candidate))
+            return current;
+        if (current.Contains("Hands-Free", StringComparison.OrdinalIgnoreCase)
+            && !candidate.Contains("Hands-Free", StringComparison.OrdinalIgnoreCase))
+            return candidate;
+        if (current is "Bluetooth device" && candidate is not "Bluetooth device")
+            return candidate;
+        return current;
     }
 
     private static DeviceObservation Clone(DeviceObservation src, string name, int? percent, bool connected) => new()
@@ -122,20 +138,49 @@ internal static class BluetoothBatteryScanner
         return null;
     }
 
-    private static int? ReadByte(IntPtr set, ref NativeMethods.SP_DEVINFO_DATA info, NativeMethods.DEVPROPKEY key)
+    private static int? ReadBattery(IntPtr set, ref NativeMethods.SP_DEVINFO_DATA info, uint devInst)
     {
-        var typeKey = key;
-        var buf = new byte[4];
+        var direct = ReadPercent(set, ref info);
+        if (direct is not null)
+            return direct;
+
+        var current = devInst;
+        for (var i = 0; i < 6; i++)
+        {
+            if (NativeMethods.CM_Get_Parent(out var parent, current, 0) != 0)
+                return null;
+            var sb = new StringBuilder(512);
+            if (NativeMethods.CM_Get_Device_ID(parent, sb, sb.Capacity, 0) != 0)
+                return null;
+
+            var parentInfo = NativeMethods.CreateDeviceInfo();
+            if (NativeMethods.SetupDiOpenDeviceInfo(set, sb.ToString(), IntPtr.Zero, 0, ref parentInfo))
+            {
+                var percent = ReadPercent(set, ref parentInfo);
+                if (percent is not null)
+                    return percent;
+            }
+
+            current = parent;
+        }
+
+        return null;
+    }
+
+    private static int? ReadPercent(IntPtr set, ref NativeMethods.SP_DEVINFO_DATA info)
+    {
+        var typeKey = NativeMethods.BluetoothBattery;
+        var buf = new byte[8];
         if (!NativeMethods.SetupDiGetDevicePropertyW(set, ref info, ref typeKey, out var type, buf, (uint)buf.Length, out var required, 0))
             return null;
         if (required == 0)
             return null;
-        if (type == NativeMethods.DEVPROP_TYPE_BYTE && buf[0] <= 100)
+        if (type == NativeMethods.DEVPROP_TYPE_BYTE && buf[0] is >= 1 and <= 100)
             return buf[0];
         if (type == NativeMethods.DEVPROP_TYPE_UINT32)
         {
             var v = BitConverter.ToUInt32(buf, 0);
-            if (v <= 100) return (int)v;
+            if (v is >= 1 and <= 100) return (int)v;
         }
         return null;
     }
