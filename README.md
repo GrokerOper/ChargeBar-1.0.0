@@ -1,5 +1,9 @@
 # ChargeBar
 
+
+https://github.com/user-attachments/assets/7eab0835-8937-435a-98fe-2ac4a6e0db31
+
+
 ChargeBar показывает заряд беспроводных наушников, клавиатур, мышей и других устройств на панели задач Windows, сразу после виджета погоды.
 
 Поддержать - [https://www.donationalerts.com/r/suicidekiddo](https://www.donationalerts.com/r/suicidekiddo)
