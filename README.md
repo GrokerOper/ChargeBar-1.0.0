@@ -6,7 +6,7 @@ ChargeBar показывает заряд беспроводных наушни�
 
 Отдельно ставить .NET и разбираться с командами не нужно.
 
-1. Откройте репозиторий: [https://cursor.com/origin/o-dubov2903/medusabot](https://cursor.com/origin/o-dubov2903/medusabot)
+1. Откройте репозиторий: [https://github.com/GrokerOper/ChargeBar](https://github.com/GrokerOper/ChargeBar)
 2. Скачайте файл `ChargeBar-Windows.zip`.
 3. Нажмите по скачанному архиву правой кнопкой и выберите «Извлечь всё».
 4. Откройте появившуюся папку и дважды нажмите `ChargeBar.exe`.
