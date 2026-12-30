@@ -39,6 +39,8 @@ public static class WirelessPresence
             return true;
         if (vid == 0x054C && (Protocols.PlayStationBatteryProtocol.DualSensePids.Contains(pid) || Protocols.PlayStationBatteryProtocol.DualShock4Pids.Contains(pid)))
             return true;
+        if (Protocols.GamingDeviceCatalog.IsRecognized(vid, pid))
+            return true;
         return false;
     }
 
@@ -62,6 +64,12 @@ public static class WirelessPresence
             (0x05AC, 0x024F) => "Wireless Gaming Keyboard",
             (0x05AC, 0x0256) => "ARDOR GAMING Spirit",
             (0x2EA8, 0x2203) => "Wings Tech Gaming Mouse",
+            (0x054C, 0x0D5E) => "Sony PULSE 3D",
+            (0x054C, 0x0EBF) => "Sony INZONE H5",
+            (0x054C, 0x0FA8) => "Sony INZONE H9 II",
+            (0x054C, 0x0EC2) => "Sony INZONE Buds",
+            (0x046D, 0x0AF7) => "Logitech G PRO X 2 LIGHTSPEED",
+            (0x0951, 0x16C4) or (0x0951, 0x1723) => "HyperX Cloud Flight",
             _ => string.IsNullOrWhiteSpace(name) ? $"HID {vid:X4}:{pid:X4}" : name
         };
     }

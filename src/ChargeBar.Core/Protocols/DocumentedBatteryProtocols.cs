@@ -193,9 +193,11 @@ public static class SteelSeriesBatteryProtocol
     public static readonly HashSet<int> Arctis7Pids = [0x1260, 0x12AD, 0x1252];
     public static readonly HashSet<int> Arctis1Pids = [0x12B3, 0x12B6, 0x12D7, 0x12D5];
     public static readonly HashSet<int> Arctis9Pids = [0x12C2, 0x12C4];
-    public static readonly HashSet<int> Nova5Pids = [0x2232, 0x2253];
+    public static readonly HashSet<int> Nova5Pids = [0x2232, 0x2253, 0x2269, 0x226D];
     public static readonly HashSet<int> Nova7DiscretePids = [0x2202, 0x2206, 0x220A, 0x223A, 0x227A, 0x22A4];
-    public static readonly HashSet<int> Nova7PercentPids = [0x22A1, 0x227E, 0x2258, 0x229E, 0x22AD, 0x22A9, 0x22A5];
+    public static readonly HashSet<int> Nova7PercentPids = [0x22A1, 0x227E, 0x2258, 0x229E, 0x22AD, 0x22A9, 0x22A5, 0x22A7, 0x2298];
+    public static readonly HashSet<int> Arctis7PlusPids = [0x220E, 0x2212, 0x2216, 0x2236];
+    public static readonly HashSet<int> GameBudsPids = [0x230A];
 
     public static byte[] Arctis7Query() => [0x06, 0x18];
     public static byte[] Arctis1Query() => [0x06, 0x12];
@@ -271,9 +273,60 @@ public static class SteelSeriesBatteryProtocol
         return percent is >= 0 and <= 100;
     }
 
+    /// <summary>
+    /// HeadsetControl Arctis 7+: status 0xB0, offline when data[1] is 0x01,
+    /// level data[2] in 0-4, charging when data[3] is 0x01.
+    /// The five steps are shown as 0, 25, 50, 75 and 100, the same scale
+    /// already used for the discrete Nova 7 replies.
+    /// </summary>
+    public static bool TryParseArctis7Plus(ReadOnlySpan<byte> reply, out int percent, out bool charging)
+    {
+        percent = 0;
+        charging = false;
+        var data = NovaPayload(reply);
+        if (data.Length < 4 || data[1] == 0x01 || data[2] > 4)
+            return false;
+        percent = data[2] * 25;
+        charging = data[3] == 0x01;
+        return true;
+    }
+
+    /// <summary>
+    /// HeadsetControl GameBuds: active bud status is 0x03, percents are bytes 5 and 6.
+    /// Only buds outside the case are used, and the lower percent is kept.
+    /// </summary>
+    public static bool TryParseGameBuds(ReadOnlySpan<byte> reply, out int percent)
+    {
+        percent = 0;
+        var data = NovaPayload(reply);
+        if (data.Length < 7)
+            return false;
+
+        int? level = null;
+        if (data[3] == 0x03)
+        {
+            if (data[5] > 100)
+                return false;
+            level = data[5];
+        }
+
+        if (data[4] == 0x03)
+        {
+            if (data[6] > 100)
+                return false;
+            level = level is int current ? Math.Min(current, data[6]) : data[6];
+        }
+
+        if (level is not int chosen)
+            return false;
+        percent = chosen;
+        return true;
+    }
+
     public static bool IsKnown(int productId) =>
         Arctis7Pids.Contains(productId) || Arctis1Pids.Contains(productId) || Arctis9Pids.Contains(productId)
-        || Nova5Pids.Contains(productId) || Nova7DiscretePids.Contains(productId) || Nova7PercentPids.Contains(productId);
+        || Nova5Pids.Contains(productId) || Nova7DiscretePids.Contains(productId) || Nova7PercentPids.Contains(productId)
+        || Arctis7PlusPids.Contains(productId) || GameBudsPids.Contains(productId);
 
     private static ReadOnlySpan<byte> Align(ReadOnlySpan<byte> reply, byte reportId)
     {
@@ -449,6 +502,19 @@ public static class CorsairBatteryProtocol
     ];
 
     public static readonly HashSet<int> Hs80Pids = [0x0A69, 0x0A6B];
+
+    // HeadsetControl corsair_virtuoso_xt.hpp. Same Bragi GET as HS80.
+    public static readonly HashSet<int> VirtuosoPids = [0x0A64, 0x0A62, 0x0A3E, 0x0A3D];
+
+    // HeadsetControl corsair_void_v2w.hpp. The reply is not tagged with the
+    // property it answers, so ChargeBar shows the headset and does not read a percent.
+    public static readonly HashSet<int> VoidV2Pids = [0x2A08, 0x2A02, 0x0A97];
+
+    public static bool IsKnown(int productId) =>
+        VoidPids.Contains(productId) || Hs80Pids.Contains(productId)
+        || VirtuosoPids.Contains(productId) || VoidV2Pids.Contains(productId);
+
+    public static byte VirtuosoTarget(int productId) => productId == 0x0A62 ? (byte)0x08 : (byte)0x09;
 
     public static byte[] VoidQuery() => [0xC9, 0x64];
 
@@ -744,7 +810,7 @@ public static class RazerClassicCatalog
         [0x008F] = 0x1F, [0x0090] = 0x1F,
         [0x0086] = 0x1F, [0x0088] = 0x1F,
         [0x006F] = 0x1F, [0x0070] = 0x1F,
-        [0x0062] = 0x1F, [0x0094] = 0x1F, [0x00E0] = 0x1F,
+        [0x0062] = 0x1F, [0x0094] = 0x1F, [0x0095] = 0x1F, [0x00E0] = 0x1F,
         [0x0077] = 0x1F, [0x0080] = 0x1F, [0x009A] = 0x1F,
         [0x009C] = 0x1F,
         [0x00A5] = 0x1F, [0x00A6] = 0x1F,

@@ -8,13 +8,13 @@ public static class DeviceKindClassifier
             return fallback;
 
         var n = name.ToLowerInvariant();
-        if (ContainsAny(n, "blackshark", "headset", "headphone", "наушник", "buds", "airpods", "earbuds", "гарнитур", "arctis", "cloud ii", "cloud alpha", "cloud iii"))
+        if (ContainsAny(n, "blackshark", "headset", "headphone", "наушник", "buds", "airpods", "earbuds", "гарнитур", "arctis", "cloud ii", "cloud alpha", "cloud iii", "cloud flight", "virtuoso", "inzone", "pulse 3d", "gamebuds"))
             return DeviceKind.Headset;
         if (ContainsAny(n, "keyboard", "клавиатур", "spirit", "katana", "keychron", "blackwidow", "deathstalker"))
             return DeviceKind.Keyboard;
         if (ContainsAny(n, "mouse", "мыш", "deathadder", "viper", "basilisk", "naga", "orochi", "aerox"))
             return DeviceKind.Mouse;
-        if (ContainsAny(n, "gamepad", "controller", "xbox", "dualsense", "dualshock", "геймпад"))
+        if (ContainsAny(n, "gamepad", "controller", "xbox", "dualsense", "dualshock", "геймпад", "8bitdo", "joy-con", "joycon", "switch pro"))
             return DeviceKind.Gamepad;
         return fallback;
     }
@@ -33,6 +33,9 @@ public static class DeviceKindClassifier
             return DeviceKind.Gamepad;
         if (vid == 0x045E)
             return DeviceKind.Gamepad;
+        var recognized = Protocols.GamingDeviceCatalog.KindOf(vid, pid);
+        if (recognized != DeviceKind.Generic)
+            return recognized;
 
         if (usages is not null)
         {
