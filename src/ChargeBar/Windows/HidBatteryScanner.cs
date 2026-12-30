@@ -92,7 +92,16 @@ internal static class HidBatteryScanner
             }
         }
 
-        if (BlackSharkPaPids.Contains(pid) || blackShark)
+        if (BlackSharkV3XProtocol.ProductIds.Contains(pid))
+        {
+            foreach (var vendor in devices.Where(d => SafeFeatureLength(d) >= BlackSharkV3XProtocol.ReportLength && HasUsage(d, 0xFF82)))
+            {
+                if (TryV3X(vendor, out var percent, out var charging))
+                    return Obs(sample, friendly, DeviceKind.Headset, percent, charging, "razer-v3x");
+            }
+        }
+
+        if (BlackSharkPaPids.Contains(pid) || (blackShark && !BlackSharkV3XProtocol.ProductIds.Contains(pid)))
         {
             foreach (var vendor in VendorCollections(devices, 0xFF00))
             {
@@ -101,7 +110,7 @@ internal static class HidBatteryScanner
             }
         }
 
-        if (blackShark && !BlackSharkMediaTekPids.Contains(pid))
+        if (blackShark && !BlackSharkMediaTekPids.Contains(pid) && !BlackSharkV3XProtocol.ProductIds.Contains(pid))
         {
             foreach (var vendor in VendorCollections(devices, 0xFF14))
             {
@@ -117,7 +126,7 @@ internal static class HidBatteryScanner
                 return Obs(sample, friendly, DeviceKind.Headset, percent, charging, "razer-2020");
         }
 
-        foreach (var device in devices.Where(d => d.GetMaxFeatureReportLength() >= 91))
+        foreach (var device in devices.Where(d => !BlackSharkV3XProtocol.ProductIds.Contains(pid) && d.GetMaxFeatureReportLength() >= 91))
         {
             if (TryClassic(device, out var percent, out var charging))
             {
@@ -242,6 +251,63 @@ internal static class HidBatteryScanner
         if (ReadUntil(stream, buf => BlackSharkMediaTekProtocol.TryParseReply(buf, 2, 0x2A, domain, out flag), 4))
             charging = flag == 1;
         return true;
+    }
+
+    private static int SafeFeatureLength(HidDevice device)
+    {
+        try { return device.GetMaxFeatureReportLength(); }
+        catch { return 0; }
+    }
+
+    private static bool TryV3X(HidDevice device, out int percent, out bool? charging)
+    {
+        percent = 0;
+        charging = null;
+        using var stream = device.Open();
+        for (byte transaction = 1; transaction <= 4; transaction++)
+        {
+            if (!ExchangeV3X(stream, transaction, 0x80, out var batteryReply))
+                continue;
+            if (!BlackSharkV3XProtocol.TryReadBattery(batteryReply, transaction, out percent))
+                continue;
+
+            var chargeTransaction = (byte)(transaction + 4);
+            if (ExchangeV3X(stream, chargeTransaction, 0x84, out var chargeReply)
+                && BlackSharkV3XProtocol.TryReadCharging(chargeReply, chargeTransaction, out var flag))
+                charging = flag;
+            return true;
+        }
+        return false;
+    }
+
+    private static bool ExchangeV3X(HidStream stream, byte transaction, byte command, out byte[] reply)
+    {
+        reply = [];
+        var request = BlackSharkV3XProtocol.Query(transaction, command);
+        var buffer = new byte[Math.Max(BlackSharkV3XProtocol.ReportLength, stream.Device.GetMaxFeatureReportLength())];
+        request.CopyTo(buffer, 0);
+        try
+        {
+            stream.SetFeature(buffer);
+        }
+        catch
+        {
+            return false;
+        }
+
+        Thread.Sleep(80);
+        reply = new byte[buffer.Length];
+        reply[0] = BlackSharkV3XProtocol.ReportId;
+        try
+        {
+            stream.GetFeature(reply);
+        }
+        catch
+        {
+            return false;
+        }
+
+        return reply.Length >= BlackSharkV3XProtocol.ReportLength && reply[0] == BlackSharkV3XProtocol.ReportId;
     }
 
     private static bool Try2020(HidDevice device, out int percent, out bool? charging)
@@ -538,8 +604,8 @@ internal static class HidBatteryScanner
 
     private static string FriendlyName(HidDevice device, string name)
     {
-        if (device.VendorID == 0x1532 && (name.Contains("BlackShark", StringComparison.OrdinalIgnoreCase) || BlackSharkPaPids.Contains(device.ProductID) || BlackSharkMediaTekPids.Contains(device.ProductID) || BlackShark2020Pids.Contains(device.ProductID)))
-            return string.IsNullOrWhiteSpace(name) || name.Contains("USB", StringComparison.OrdinalIgnoreCase) ? "Razer BlackShark" : name;
+        if (device.VendorID == 0x1532 && (name.Contains("BlackShark", StringComparison.OrdinalIgnoreCase) || BlackSharkPaPids.Contains(device.ProductID) || BlackSharkMediaTekPids.Contains(device.ProductID) || BlackShark2020Pids.Contains(device.ProductID) || BlackSharkV3XProtocol.ProductIds.Contains(device.ProductID)))
+            return string.IsNullOrWhiteSpace(name) ? "Razer BlackShark" : name;
         if (name.Contains("Spirit", StringComparison.OrdinalIgnoreCase) || name.Contains("ARDOR", StringComparison.OrdinalIgnoreCase))
             return name;
         return string.IsNullOrWhiteSpace(name) ? $"HID {device.VendorID:X4}:{device.ProductID:X4}" : name;

@@ -143,6 +143,30 @@ public class CoreTests
     }
 
     [Fact]
+    public void BlackShark_v3x_reads_level_and_charging_from_feature_reply()
+    {
+        var battery = BlackSharkV3XProtocol.Query(0x01, 0x80);
+        battery[1] = 0x02;
+        battery[6] = 0x02;
+        battery[10] = 0x3D;
+        battery[62] = BlackSharkV3XProtocol.Checksum(battery);
+        Assert.True(BlackSharkV3XProtocol.TryReadBattery(battery, 0x01, out var percent));
+        Assert.Equal(61, percent);
+
+        var charging = BlackSharkV3XProtocol.Query(0x05, 0x84);
+        charging[1] = 0x02;
+        charging[6] = 0x02;
+        charging[10] = 0x01;
+        charging[62] = BlackSharkV3XProtocol.Checksum(charging);
+        Assert.True(BlackSharkV3XProtocol.TryReadCharging(charging, 0x05, out var flag));
+        Assert.True(flag);
+
+        battery[10] = 0xFF;
+        battery[62] = BlackSharkV3XProtocol.Checksum(battery);
+        Assert.False(BlackSharkV3XProtocol.TryReadBattery(battery, 0x01, out _));
+    }
+
+    [Fact]
     public void Classifier_detects_user_devices()
     {
         Assert.Equal(DeviceKind.Headset, DeviceKindClassifier.FromName("Razer BlackShark V2 Pro"));

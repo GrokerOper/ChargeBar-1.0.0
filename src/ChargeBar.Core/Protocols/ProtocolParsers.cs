@@ -168,6 +168,72 @@ public static class BlackSharkMediaTekProtocol
     }
 }
 
+public static class BlackSharkV3XProtocol
+{
+    public const int ReportLength = 64;
+    public const byte ReportId = 0x07;
+
+    public static readonly HashSet<int> ProductIds = [0x057C, 0x057D, 0x0A5B, 0x1021, 0x1022];
+
+    public static byte[] Query(byte transactionId, byte command)
+    {
+        var report = new byte[ReportLength];
+        report[0] = ReportId;
+        report[2] = transactionId;
+        report[6] = 0x02;
+        report[7] = 0x07;
+        report[8] = command;
+        report[9] = 0x00;
+        report[10] = 0x00;
+        report[62] = Checksum(report);
+        return report;
+    }
+
+    public static byte Checksum(ReadOnlySpan<byte> report)
+    {
+        byte crc = 0;
+        var end = Math.Min(report.Length, 61);
+        for (var i = 3; i < end; i++)
+            crc ^= report[i];
+        return crc;
+    }
+
+    public static bool TryReadBattery(ReadOnlySpan<byte> reply, byte transactionId, out int percent)
+    {
+        percent = 0;
+        if (!TryReadValue(reply, transactionId, 0x80, out var value) || value > 100)
+            return false;
+        percent = value;
+        return true;
+    }
+
+    public static bool TryReadCharging(ReadOnlySpan<byte> reply, byte transactionId, out bool charging)
+    {
+        charging = false;
+        if (!TryReadValue(reply, transactionId, 0x84, out var value) || value > 1)
+            return false;
+        charging = value != 0;
+        return true;
+    }
+
+    private static bool TryReadValue(ReadOnlySpan<byte> reply, byte transactionId, byte command, out int value)
+    {
+        value = 0;
+        if (reply.Length < ReportLength || reply[0] != ReportId)
+            return false;
+        if (reply[2] != transactionId || reply[7] != 0x07 || reply[8] != command)
+            return false;
+        if (reply[62] != Checksum(reply))
+            return false;
+        if (reply[1] is 0x03 or 0x04 or 0x05)
+            return false;
+        if (reply[6] < 2)
+            return false;
+        value = reply[10];
+        return true;
+    }
+}
+
 public static class BlackShark2020Protocol
 {
     public static readonly byte[] Request =
