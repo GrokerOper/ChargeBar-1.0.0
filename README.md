@@ -2,6 +2,8 @@
 
 ChargeBar показывает заряд беспроводных наушников, клавиатур, мышей и других устройств на панели задач Windows, сразу после виджета погоды.
 
+Поддержать - [https://www.donationalerts.com/r/suicidekiddo](https://www.donationalerts.com/r/suicidekiddo)
+
 ## Как запустить
 
 Отдельно ставить .NET и разбираться с командами не нужно.
