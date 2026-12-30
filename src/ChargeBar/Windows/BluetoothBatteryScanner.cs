@@ -212,7 +212,10 @@ internal static class BluetoothBatteryScanner
         var n = name.ToLowerInvariant();
         return n.Contains("blackshark") || n.Contains("spirit") || n.Contains("ardor")
                || n.Contains("keyboard") || n.Contains("headset") || n.Contains("mouse")
-               || n.Contains("клавиатур") || n.Contains("наушник");
+               || n.Contains("клавиатур") || n.Contains("наушник") || n.Contains("gamepad")
+               || n.Contains("controller") || n.Contains("xbox") || n.Contains("dualsense")
+               || n.Contains("dualshock") || n.Contains("геймпад") || n.Contains("buds")
+               || n.Contains("wireless");
     }
 
     private static string CleanName(string name) =>

@@ -36,35 +36,33 @@ internal static class HidBatteryScanner
 
             try
             {
+                observation = ReadStandardBattery(list, name);
                 if (sample.VendorID == 0x1532)
-                    observation = ReadRazer(list, name);
+                    observation = Prefer(ReadRazer(list, name), observation);
                 else if (sample.VendorID == 0x046D)
-                    observation = ReadLogitech(list, name);
+                    observation = Prefer(ReadLogitech(list, name), observation);
                 else if (sample.VendorID == 0x1D57)
-                    observation = ReadArdorReceiver(list, name);
+                    observation = Prefer(ReadArdorReceiver(list, name), observation);
                 else if (sample.VendorID == 0x258A)
-                    observation = ReadSinoWealth(list, name);
-                else
-                    observation = ReadSonix(list, name) ?? ReadByKeyboard(list, name);
+                    observation = Prefer(ReadGlorious(list, name) ?? ReadSinoWealth(list, name), observation);
+                else if (sample.VendorID == 0x1038)
+                    observation = Prefer(ReadSteelSeries(list, name), observation);
+                else if (sample.VendorID is 0x03F0 or 0x0951)
+                    observation = Prefer(ReadHyperX(list, name), observation);
+                else if (sample.VendorID == 0x1B1C)
+                    observation = Prefer(ReadCorsair(list, name), observation);
+                else if (sample.VendorID == 0x054C)
+                    observation = Prefer(ReadPlayStation(list, name), observation);
+                else if (!WirelessPresence.IsKnownUndocumented(sample.VendorID, sample.ProductID)
+                         && sample.VendorID != 0x2EA8)
+                    observation = Prefer(ReadCompx(list, name) ?? ReadSonix(list, name) ?? ReadByKeyboard(list, name), observation);
             }
             catch
             {
                 observation = null;
             }
 
-            if (observation is null && IsLikelyWirelessPeripheral(name))
-            {
-                observation = new DeviceObservation
-                {
-                    Id = StableId(sample),
-                    Name = FriendlyName(sample, name),
-                    Kind = DeviceKindClassifier.FromName(name),
-                    Transport = "2.4 ГГц / USB",
-                    Connected = true,
-                    Source = "hid-present",
-                    HardwareKey = StableId(sample)
-                };
-            }
+            observation ??= PresentWireless(list, sample, name);
 
             if (observation is null || !claimed.Add(observation.Id))
                 continue;
@@ -332,7 +330,7 @@ internal static class HidBatteryScanner
         percent = 0;
         charging = null;
         using var stream = device.Open();
-        foreach (byte tid in new byte[] { 0x1F, 0x3F, 0xFF, 0x9F, 0x08 })
+        foreach (var tid in RazerClassicCatalog.TransactionOrder(device.ProductID))
         {
             var request = new byte[91];
             RazerClassicProtocol.BuildRequest(tid, 0x07, 0x80).CopyTo(request, 1);
@@ -365,7 +363,7 @@ internal static class HidBatteryScanner
 
     private static DeviceObservation? ReadLogitech(List<HidDevice> devices, string name)
     {
-        var hidpp = devices.Where(d => HasUsage(d, 0xFF00) && d.GetMaxOutputReportLength() >= 7).ToList();
+        var hidpp = devices.Where(d => (HasUsage(d, 0xFF00) || HasUsage(d, 0xFF43)) && SafeOutputLength(d) >= 7).ToList();
         if (hidpp.Count == 0)
             return null;
 
@@ -376,12 +374,12 @@ internal static class HidBatteryScanner
                 using var stream = device.Open();
                 stream.ReadTimeout = 250;
                 stream.WriteTimeout = 250;
-                for (byte slot = 1; slot <= 6; slot++)
+                foreach (var slot in LogitechSlots)
                 {
                     if (TryLogitechSlot(stream, slot, out var percent, out var charging))
                     {
                         return Obs(device, string.IsNullOrWhiteSpace(name) ? "Logitech" : name,
-                            DeviceKindClassifier.FromName(name), percent, charging, "logitech-hidpp");
+                            DeviceKindClassifier.FromHardware(device.VendorID, device.ProductID, name), percent, charging, "logitech-hidpp");
                     }
                 }
             }
@@ -393,6 +391,8 @@ internal static class HidBatteryScanner
 
         return null;
     }
+
+    private static readonly byte[] LogitechSlots = [0xFF, 1, 2, 3, 4, 5, 6];
 
     private static bool TryLogitechSlot(HidStream stream, byte slot, out int percent, out bool? charging)
     {
@@ -589,7 +589,7 @@ internal static class HidBatteryScanner
     private static string GroupKey(HidDevice device)
     {
         // У BlackShark и приёмника ARDOR коллекции одного устройства могут не делить серийный номер.
-        if (device.VendorID is 0x1532 or 0x1D57)
+        if (device.VendorID is 0x1532 or 0x1D57 or 0x05AC or 0x2EA8 or 0x1038 or 0x03F0 or 0x0951 or 0x1B1C or 0x054C or 0x046D or 0x258A)
             return $"{device.VendorID:X4}:{device.ProductID:X4}";
         return $"{device.VendorID:X4}:{device.ProductID:X4}:{SafeSerial(device)}";
     }
@@ -608,15 +608,475 @@ internal static class HidBatteryScanner
             return string.IsNullOrWhiteSpace(name) ? "Razer BlackShark" : name;
         if (name.Contains("Spirit", StringComparison.OrdinalIgnoreCase) || name.Contains("ARDOR", StringComparison.OrdinalIgnoreCase))
             return name;
-        return string.IsNullOrWhiteSpace(name) ? $"HID {device.VendorID:X4}:{device.ProductID:X4}" : name;
+        return WirelessPresence.PresentName(device.VendorID, device.ProductID, name);
     }
 
-    private static bool IsLikelyWirelessPeripheral(string name)
+    private static DeviceObservation? Prefer(DeviceObservation? preferred, DeviceObservation? fallback)
     {
-        var n = name.ToLowerInvariant();
-        return n.Contains("blackshark") || n.Contains("spirit") || n.Contains("ardor")
-               || n.Contains("wireless") || n.Contains("2.4") || n.Contains("bluetooth")
-               || n.Contains("receiver");
+        if (preferred?.Percent is not null)
+            return preferred;
+        if (fallback?.Percent is not null)
+            return fallback;
+        return preferred ?? fallback;
+    }
+
+    private static DeviceObservation? PresentWireless(List<HidDevice> devices, HidDevice sample, string name)
+    {
+        var usages = CollectUsages(devices);
+        var kind = DeviceKindClassifier.FromHardware(sample.VendorID, sample.ProductID, name, usages);
+        var keyboardAndMouse = usages.Any(u => u == 0x00010006) && usages.Any(u => u == 0x00010002);
+        var battery = devices.Any(d => HasBatteryStrength(d));
+        if (!WirelessPresence.ShouldShow(sample.VendorID, sample.ProductID, name, kind, battery, keyboardAndMouse)
+            && !IsLikelyWirelessPeripheral(name))
+            return null;
+        if (kind == DeviceKind.Generic && !WirelessPresence.IsKnownUndocumented(sample.VendorID, sample.ProductID))
+            return null;
+
+        return new DeviceObservation
+        {
+            Id = StableId(sample),
+            Name = FriendlyName(sample, name),
+            Kind = kind == DeviceKind.Generic ? DeviceKindClassifier.FromName(name) : kind,
+            Transport = "2.4 ГГц / USB",
+            Connected = true,
+            Source = "hid-present",
+            HardwareKey = StableId(sample)
+        };
+    }
+
+    private static bool IsLikelyWirelessPeripheral(string name) => WirelessPresence.LooksWireless(name);
+
+    private static DeviceObservation? ReadStandardBattery(List<HidDevice> devices, string name)
+    {
+        foreach (var device in devices)
+        {
+            try
+            {
+                var descriptor = device.GetRawReportDescriptor();
+                if (!HidBatteryStrength.TryFindFeature(descriptor, out var field))
+                    continue;
+                var length = SafeFeatureLength(device);
+                if (length <= 0)
+                    continue;
+                using var stream = device.Open();
+                var buffer = new byte[length];
+                buffer[0] = field.ReportId;
+                stream.GetFeature(buffer);
+                if (!HidBatteryStrength.TryReadPercent(buffer, field, out var percent))
+                    continue;
+                var kind = DeviceKindClassifier.FromHardware(device.VendorID, device.ProductID, name, CollectUsages(devices));
+                return Obs(device, name, kind, percent, null, "hid-battery-strength");
+            }
+            catch
+            {
+                // next collection
+            }
+        }
+
+        return null;
+    }
+
+    private static DeviceObservation? ReadSteelSeries(List<HidDevice> devices, string name)
+    {
+        var pid = devices[0].ProductID;
+        if (!SteelSeriesBatteryProtocol.IsKnown(pid))
+            return null;
+
+        foreach (var device in devices.Where(d => SafeOutputLength(d) >= 2 || SafeFeatureLength(d) >= 2))
+        {
+            try
+            {
+                using var stream = device.Open();
+                stream.ReadTimeout = 400;
+                stream.WriteTimeout = 400;
+                if (SteelSeriesBatteryProtocol.Arctis7Pids.Contains(pid) && HasUsage(device, 0xFF43))
+                {
+                    Write(stream, SteelSeriesBatteryProtocol.Arctis7Query());
+                    if (ReadMatch(stream, buf => SteelSeriesBatteryProtocol.TryParseArctis7(buf, out _), out var reply)
+                        && SteelSeriesBatteryProtocol.TryParseArctis7(reply, out var percent))
+                        return Obs(device, name, DeviceKind.Headset, percent, null, "steelseries-arctis7");
+                }
+                else if (SteelSeriesBatteryProtocol.Arctis1Pids.Contains(pid))
+                {
+                    Write(stream, SteelSeriesBatteryProtocol.Arctis1Query());
+                    if (ReadMatch(stream, buf => SteelSeriesBatteryProtocol.TryParseArctis1(buf, out _), out var reply)
+                        && SteelSeriesBatteryProtocol.TryParseArctis1(reply, out var percent))
+                        return Obs(device, name, DeviceKind.Headset, percent, null, "steelseries-arctis1");
+                }
+                else if (SteelSeriesBatteryProtocol.Arctis9Pids.Contains(pid))
+                {
+                    Write(stream, SteelSeriesBatteryProtocol.Arctis9Query());
+                    if (ReadMatch(stream, buf => SteelSeriesBatteryProtocol.TryParseArctis9(buf, out _, out _), out var reply)
+                        && SteelSeriesBatteryProtocol.TryParseArctis9(reply, out var percent, out var charging))
+                        return Obs(device, name, DeviceKind.Headset, percent, charging, "steelseries-arctis9");
+                }
+                else if ((SteelSeriesBatteryProtocol.Nova5Pids.Contains(pid) || SteelSeriesBatteryProtocol.Nova7DiscretePids.Contains(pid) || SteelSeriesBatteryProtocol.Nova7PercentPids.Contains(pid))
+                         && (HasUsage(device, 0xFFC0) || devices.All(d => !HasUsage(d, 0xFFC0))))
+                {
+                    Write(stream, SteelSeriesBatteryProtocol.NovaQuery());
+                    if (SteelSeriesBatteryProtocol.Nova5Pids.Contains(pid))
+                    {
+                        if (ReadMatch(stream, buf => SteelSeriesBatteryProtocol.TryParseNova5(buf, out _, out _), out var reply)
+                            && SteelSeriesBatteryProtocol.TryParseNova5(reply, out var percent, out var charging))
+                            return Obs(device, name, DeviceKind.Headset, percent, charging, "steelseries-nova5");
+                    }
+                    else if (ReadMatch(stream, buf => SteelSeriesBatteryProtocol.TryParseNova7(buf, pid, out _, out _), out var reply)
+                             && SteelSeriesBatteryProtocol.TryParseNova7(reply, pid, out var percent, out var charging))
+                    {
+                        return Obs(device, name, DeviceKind.Headset, percent, charging, "steelseries-nova7");
+                    }
+                }
+            }
+            catch
+            {
+                // next collection
+            }
+        }
+
+        return null;
+    }
+
+    private static DeviceObservation? ReadHyperX(List<HidDevice> devices, string name)
+    {
+        var sample = devices[0];
+        var pid = sample.ProductID;
+        var vid = sample.VendorID;
+        try
+        {
+            if (vid == 0x03F0 && pid == 0x098D)
+                return QueryHyperX(devices, name, 0xFF43, HyperXBatteryProtocol.CloudAlphaQuery(0x03), HyperXBatteryProtocol.CloudAlphaQuery(0x0B), HyperXBatteryProtocol.CloudAlphaQuery(0x0C), "hyperx-alpha",
+                    (ReadOnlySpan<byte> reply, byte cmd, out int value) => HyperXBatteryProtocol.TryParseCloudAlpha(reply, cmd, out value));
+            if (vid == 0x03F0 && pid is 0x0696 or 0x018B)
+                return ReadHyperXCloudIi(devices, name);
+            if (vid == 0x0951 && pid == 0x1718)
+                return ReadKingstonCloudIi(devices, name);
+            if (vid == 0x03F0 && pid is 0x05B7 or 0x0C9D or 0x0FCC or 0x0995 or 0x0795)
+                return ReadHyperXCloudIii(devices, name);
+            if (vid == 0x03F0 && pid is 0x02CC or 0x06BE)
+                return ReadHyperXCloudIiiS(devices, name);
+        }
+        catch
+        {
+            return null;
+        }
+
+        return null;
+    }
+
+    private static DeviceObservation? QueryHyperX(
+        List<HidDevice> devices, string name, int usagePage, byte[] link, byte[] battery, byte[] charge, string source,
+        TryHyperX parse)
+    {
+        var coll = devices.FirstOrDefault(d => HasUsage(d, usagePage) && SafeOutputLength(d) >= battery.Length)
+                   ?? devices.FirstOrDefault(d => SafeOutputLength(d) >= battery.Length);
+        if (coll is null)
+            return null;
+        using var stream = coll.Open();
+        stream.ReadTimeout = 800;
+        Write(stream, link);
+        if (!ReadMatch(stream, buf => parse(buf, link[2], out _), out var linkReply)
+            || !parse(linkReply, link[2], out var linkValue)
+            || linkValue == 0x01)
+            return null;
+        Write(stream, battery);
+        if (!ReadMatch(stream, buf => parse(buf, battery[2], out _), out var levelReply) || !parse(levelReply, battery[2], out var percent))
+            return null;
+        bool? charging = null;
+        Write(stream, charge);
+        if (ReadMatch(stream, buf => parse(buf, charge[2], out _), out var chargeReply) && parse(chargeReply, charge[2], out var flag))
+            charging = flag != 0;
+        return Obs(coll, name, DeviceKind.Headset, percent, charging, source);
+    }
+
+    private delegate bool TryHyperX(ReadOnlySpan<byte> reply, byte command, out int value);
+
+    private static DeviceObservation? ReadHyperXCloudIi(List<HidDevice> devices, string name)
+    {
+        var coll = devices.FirstOrDefault(d => HasUsagePair(d, 0xFF90, 0x0303) && SafeOutputLength(d) >= 52)
+                   ?? devices.FirstOrDefault(d => SafeOutputLength(d) >= 52);
+        if (coll is null)
+            return null;
+        using var stream = coll.Open();
+        stream.ReadTimeout = 1000;
+        Write(stream, HyperXBatteryProtocol.CloudIiQuery(0x02));
+        if (!ReadMatch(stream, buf => HyperXBatteryProtocol.TryParseCloudIiLevel(buf, out _), out var levelReply)
+            || !HyperXBatteryProtocol.TryParseCloudIiLevel(levelReply, out var percent))
+            return null;
+        bool? charging = null;
+        Write(stream, HyperXBatteryProtocol.CloudIiQuery(0x03));
+        if (ReadMatch(stream, buf => HyperXBatteryProtocol.TryParseCloudIiCharging(buf, out _), out var chargeReply)
+            && HyperXBatteryProtocol.TryParseCloudIiCharging(chargeReply, out var flag))
+            charging = flag;
+        return Obs(coll, name, DeviceKind.Headset, percent, charging, "hyperx-cloud-ii");
+    }
+
+    private static DeviceObservation? ReadKingstonCloudIi(List<HidDevice> devices, string name)
+    {
+        var coll = devices.FirstOrDefault(d => HasUsage(d, 0xFF13) && SafeOutputLength(d) >= 62);
+        if (coll is null)
+            return null;
+        using var stream = coll.Open();
+        stream.ReadTimeout = 1000;
+        try { stream.Read(new byte[Math.Max(20, coll.GetMaxInputReportLength())]); } catch { /* prepare read used by the published exchange */ }
+        Write(stream, HyperXBatteryProtocol.KingstonCloudIiQuery(0x02));
+        if (!ReadMatch(stream, buf => HyperXBatteryProtocol.TryParseKingstonCloudIi(buf, 0x02, out _), out var levelReply)
+            || !HyperXBatteryProtocol.TryParseKingstonCloudIi(levelReply, 0x02, out var percent))
+            return null;
+        bool? charging = null;
+        Write(stream, HyperXBatteryProtocol.KingstonCloudIiQuery(0x03));
+        if (ReadMatch(stream, buf => HyperXBatteryProtocol.TryParseKingstonCloudIi(buf, 0x03, out _), out var chargeReply)
+            && HyperXBatteryProtocol.TryParseKingstonCloudIi(chargeReply, 0x03, out var flag))
+            charging = flag != 0;
+        return Obs(coll, name, DeviceKind.Headset, percent, charging, "hyperx-cloud-ii-kingston");
+    }
+
+    private static DeviceObservation? ReadHyperXCloudIii(List<HidDevice> devices, string name)
+    {
+        var coll = devices.FirstOrDefault(d => HasUsage(d, 0xFF13) && SafeOutputLength(d) >= 62)
+                   ?? devices.FirstOrDefault(d => SafeOutputLength(d) >= 62);
+        if (coll is null)
+            return null;
+        using var stream = coll.Open();
+        stream.ReadTimeout = 800;
+        var battery = HyperXBatteryProtocol.CloudIiiQuery(0x89);
+        try { Write(stream, battery); }
+        catch
+        {
+            var feature = Pad(battery, Math.Max(battery.Length, SafeFeatureLength(coll)));
+            stream.SetFeature(feature);
+        }
+        if (!ReadMatch(stream, buf => HyperXBatteryProtocol.TryParseCloudIiiLevel(buf, out _), out var levelReply)
+            || !HyperXBatteryProtocol.TryParseCloudIiiLevel(levelReply, out var percent))
+            return null;
+        bool? charging = null;
+        try { Write(stream, HyperXBatteryProtocol.CloudIiiQuery(0x8A)); } catch { /* charging is optional */ }
+        if (ReadMatch(stream, buf => HyperXBatteryProtocol.TryParseCloudIiiCharging(buf, out _), out var chargeReply)
+            && HyperXBatteryProtocol.TryParseCloudIiiCharging(chargeReply, out var flag))
+            charging = flag;
+        return Obs(coll, name, DeviceKind.Headset, percent, charging, "hyperx-cloud-iii");
+    }
+
+    private static DeviceObservation? ReadHyperXCloudIiiS(List<HidDevice> devices, string name)
+    {
+        var coll = devices.FirstOrDefault(d => SafeOutputLength(d) >= 64);
+        if (coll is null)
+            return null;
+        using var stream = coll.Open();
+        stream.ReadTimeout = 800;
+        Write(stream, HyperXBatteryProtocol.CloudIiiSQuery(0x06));
+        if (!ReadMatch(stream, buf => HyperXBatteryProtocol.TryParseCloudIiiS(buf, 0x06, out _), out var levelReply)
+            || !HyperXBatteryProtocol.TryParseCloudIiiS(levelReply, 0x06, out var percent))
+            return null;
+        bool? charging = null;
+        Write(stream, HyperXBatteryProtocol.CloudIiiSQuery(0x48));
+        if (ReadMatch(stream, buf => HyperXBatteryProtocol.TryParseCloudIiiS(buf, 0x48, out _), out var chargeReply)
+            && HyperXBatteryProtocol.TryParseCloudIiiS(chargeReply, 0x48, out var flag))
+            charging = flag == 1;
+        return Obs(coll, name, DeviceKind.Headset, percent, charging, "hyperx-cloud-iii-s");
+    }
+
+    private static DeviceObservation? ReadCorsair(List<HidDevice> devices, string name)
+    {
+        var pid = devices[0].ProductID;
+        if (CorsairBatteryProtocol.VoidPids.Contains(pid))
+        {
+            var coll = devices.FirstOrDefault(d => HasUsagePair(d, 0xFFC5, 0x0001))
+                       ?? devices.FirstOrDefault(d => SafeOutputLength(d) >= 2);
+            if (coll is null)
+                return null;
+            try
+            {
+                using var stream = coll.Open();
+                stream.ReadTimeout = 800;
+                Write(stream, CorsairBatteryProtocol.VoidQuery());
+                if (ReadMatch(stream, buf => CorsairBatteryProtocol.TryParseVoid(buf, out _, out _), out var reply)
+                    && CorsairBatteryProtocol.TryParseVoid(reply, out var percent, out var charging))
+                    return Obs(coll, name, DeviceKind.Headset, percent, charging, "corsair-void");
+            }
+            catch
+            {
+                return null;
+            }
+        }
+
+        if (CorsairBatteryProtocol.Hs80Pids.Contains(pid))
+        {
+            var target = pid == 0x0A69 ? (byte)0x08 : (byte)0x09;
+            var coll = devices.FirstOrDefault(d => HasUsage(d, 0xFF42) && SafeOutputLength(d) >= 64);
+            if (coll is null)
+                return null;
+            try
+            {
+                using var stream = coll.Open();
+                stream.ReadTimeout = 800;
+                Write(stream, CorsairBatteryProtocol.Hs80Query(target));
+                if (ReadMatch(stream, buf => CorsairBatteryProtocol.TryParseHs80(buf, target, out _), out var reply)
+                    && CorsairBatteryProtocol.TryParseHs80(reply, target, out var percent))
+                    return Obs(coll, name, DeviceKind.Headset, percent, null, "corsair-hs80");
+            }
+            catch
+            {
+                return null;
+            }
+        }
+
+        return null;
+    }
+
+    private static DeviceObservation? ReadPlayStation(List<HidDevice> devices, string name)
+    {
+        var pid = devices[0].ProductID;
+        if (!PlayStationBatteryProtocol.DualSensePids.Contains(pid) && !PlayStationBatteryProtocol.DualShock4Pids.Contains(pid))
+            return null;
+        foreach (var device in devices.Where(d => SafeInputLength(d) >= 64))
+        {
+            try
+            {
+                using var stream = device.Open();
+                stream.ReadTimeout = 250;
+                var until = DateTime.UtcNow.AddMilliseconds(700);
+                var buf = new byte[Math.Max(78, device.GetMaxInputReportLength())];
+                while (DateTime.UtcNow < until)
+                {
+                    int read;
+                    try { read = stream.Read(buf); }
+                    catch { break; }
+                    if (read <= 0)
+                        continue;
+                    if (PlayStationBatteryProtocol.TryParse(buf.AsSpan(0, read), pid, out var percent, out var charging))
+                        return Obs(device, name, DeviceKind.Gamepad, percent, charging, "playstation-hid");
+                }
+            }
+            catch
+            {
+                // next collection
+            }
+        }
+
+        return null;
+    }
+
+    private static DeviceObservation? ReadGlorious(List<HidDevice> devices, string name)
+    {
+        if (!GloriousBatteryProtocol.ProductIds.Contains(devices[0].ProductID))
+            return null;
+        foreach (var device in devices.Where(d => SafeFeatureLength(d) >= 65))
+        {
+            try
+            {
+                using var stream = device.Open();
+                var query = new byte[Math.Max(65, device.GetMaxFeatureReportLength())];
+                GloriousBatteryProtocol.BatteryQuery().CopyTo(query, 0);
+                stream.SetFeature(query);
+                Thread.Sleep(100);
+                var reply = new byte[query.Length];
+                stream.GetFeature(reply);
+                if (GloriousBatteryProtocol.TryParse(reply, out var percent, out var charging))
+                    return Obs(device, name, DeviceKind.Mouse, percent, charging, "glorious-sinowealth");
+            }
+            catch
+            {
+                // next
+            }
+        }
+
+        return null;
+    }
+
+    private static DeviceObservation? ReadCompx(List<HidDevice> devices, string name)
+    {
+        var coll = devices.FirstOrDefault(d => HasUsage(d, 0xFF02) && SafeOutputLength(d) == 17 && SafeInputLength(d) == 17);
+        if (coll is null)
+            return null;
+        try
+        {
+            using var stream = coll.Open();
+            stream.ReadTimeout = 400;
+            Write(stream, CompxBatteryProtocol.Query(0x03));
+            if (!ReadMatch(stream, buf => CompxBatteryProtocol.LinkOnline(buf), out _))
+                return null;
+            Write(stream, CompxBatteryProtocol.Query(0x04));
+            if (ReadMatch(stream, buf => CompxBatteryProtocol.TryParseBattery(buf, out _, out _), out var reply)
+                && CompxBatteryProtocol.TryParseBattery(reply, out var percent, out var charging))
+                return Obs(coll, name, DeviceKindClassifier.FromHardware(coll.VendorID, coll.ProductID, name), percent, charging, "compx");
+        }
+        catch
+        {
+            return null;
+        }
+
+        return null;
+    }
+
+    private static bool ReadMatch(HidStream stream, Func<byte[], bool> accept, out byte[] reply)
+    {
+        reply = [];
+        var buf = new byte[Math.Max(64, stream.Device.GetMaxInputReportLength())];
+        for (var i = 0; i < 6; i++)
+        {
+            int n;
+            try { n = stream.Read(buf); }
+            catch { continue; }
+            if (n <= 0)
+                continue;
+            var slice = buf[..n];
+            if (!accept(slice))
+                continue;
+            reply = slice;
+            return true;
+        }
+
+        return false;
+    }
+
+    private static List<uint> CollectUsages(List<HidDevice> devices)
+    {
+        var usages = new List<uint>();
+        foreach (var device in devices)
+        {
+            try
+            {
+                foreach (var item in device.GetReportDescriptor().DeviceItems)
+                {
+                    foreach (var usage in item.Usages.GetAllValues())
+                        usages.Add(usage);
+                }
+            }
+            catch
+            {
+                // ignore unreadable descriptors
+            }
+        }
+
+        return usages;
+    }
+
+    private static bool HasBatteryStrength(HidDevice device)
+    {
+        try { return HidBatteryStrength.TryFindFeature(device.GetRawReportDescriptor(), out _); }
+        catch { return false; }
+    }
+
+    private static bool HasUsagePair(HidDevice device, int usagePage, int usageId)
+    {
+        try
+        {
+            var descriptor = device.GetReportDescriptor();
+            foreach (var item in descriptor.DeviceItems)
+            {
+                foreach (var usage in item.Usages.GetAllValues())
+                {
+                    if ((usage >> 16) == usagePage && (usage & 0xFFFF) == usageId)
+                        return true;
+                }
+            }
+        }
+        catch
+        {
+            return false;
+        }
+
+        return false;
     }
 
     private static bool HasUsage(HidDevice device, int usagePage)
@@ -705,6 +1165,7 @@ internal static class WindowsDeviceScanner
         var all = new List<DeviceObservation>();
         try { all.AddRange(BluetoothBatteryScanner.Scan()); } catch { /* keep other sources */ }
         try { all.AddRange(HidBatteryScanner.Scan()); } catch { /* keep other sources */ }
+        try { all.AddRange(XboxBatteryScanner.Scan()); } catch { /* keep other sources */ }
 
         return all
             .GroupBy(d => d.HardwareKey ?? d.Id, StringComparer.OrdinalIgnoreCase)

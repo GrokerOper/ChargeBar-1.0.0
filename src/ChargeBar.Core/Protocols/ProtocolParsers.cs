@@ -396,10 +396,20 @@ public static class LogitechHidppProtocol
     public static bool TryReadFeatureIndex(ReadOnlySpan<byte> reply, byte deviceIndex, out byte index)
     {
         index = 0;
-        if (reply.Length < 5 || reply[1] != deviceIndex || reply[2] != 0x00)
-            return false;
-        index = reply[4];
-        return index != 0;
+        if (reply.Length >= 5 && reply[1] == deviceIndex && reply[2] == 0x00)
+        {
+            index = reply[4];
+            return index != 0;
+        }
+
+        // Some stacks deliver the HID++ payload without repeating the report id.
+        if (reply.Length >= 4 && reply[0] == deviceIndex && reply[1] == 0x00)
+        {
+            index = reply[3];
+            return index != 0;
+        }
+
+        return false;
     }
 
     public static bool TryReadUnifiedBattery(ReadOnlySpan<byte> reply, out int percent, out bool charging)
