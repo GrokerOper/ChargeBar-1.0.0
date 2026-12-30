@@ -68,6 +68,10 @@ internal static class Program
         settings.Theme.Scale = Math.Clamp(Math.Round(settings.Theme.Scale * 100), 70, 180) / 100;
         settings.Theme.CornerRadius = Math.Clamp(Math.Round(settings.Theme.CornerRadius), 0, 20);
         settings.Theme.FontSize = Math.Clamp(Math.Round(settings.Theme.FontSize), 9, 20);
+        settings.MidThreshold = Math.Clamp(settings.MidThreshold, 20, 80);
+        if (settings.MidThreshold <= settings.LowThreshold)
+            settings.MidThreshold = Math.Min(80, settings.LowThreshold + 1);
+        ThemePresets.NormalizeLoaded(settings.Theme);
     }
 
     private static void TellAlreadyRunning()

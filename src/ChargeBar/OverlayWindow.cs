@@ -68,6 +68,7 @@ public sealed class OverlayWindow : Window
         _chrome.CornerRadius = new CornerRadius(theme.CornerRadius);
         _chrome.BorderBrush = ColorUtil.Brush(theme.Border, "#33FFFFFF");
         _chrome.BorderThickness = theme.ShowBorder ? new Thickness(1) : new Thickness(0);
+        _chrome.Padding = settings.Compact ? new Thickness(8, 2) : new Thickness(8, 4);
         Render(_devices, settings);
         Place();
     }
@@ -135,12 +136,13 @@ public sealed class OverlayWindow : Window
 
         if (settings.ShowBatteryBar)
         {
+            var trackTint = ColorUtil.Parse(theme.Foreground, Color.Parse("#F4F6F8"));
             var track = new Border
             {
                 Width = 28 * scale,
                 Height = 6 * scale,
                 CornerRadius = new CornerRadius(3),
-                Background = new SolidColorBrush(Color.FromArgb(60, 255, 255, 255)),
+                Background = new SolidColorBrush(Color.FromArgb(60, trackTint.R, trackTint.G, trackTint.B)),
                 VerticalAlignment = VerticalAlignment.Center,
                 Child = new Border
                 {
@@ -238,6 +240,10 @@ public sealed class OverlayWindow : Window
                 screen = ScreenMetrics.Primary();
             taskbar = new ScreenRect(screen.X, screen.Y + screen.Height - 48, screen.Width, 48);
         }
+
+        if (height > taskbar.Height && taskbar.Height >= 24)
+            height = taskbar.Height;
+        MaxHeight = taskbar.Height;
 
         var placed = TaskbarPlacement.PlaceAfterWeather(
             taskbar, width, height, settings.WeatherReservePx, settings.OffsetX, settings.OffsetY);

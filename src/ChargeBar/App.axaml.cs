@@ -68,6 +68,7 @@ public partial class App : Application
         _saveTimer ??= new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(350) };
         _saveTimer.Tick -= SaveSettings;
         _saveTimer.Tick += SaveSettings;
+        _settings.ApplyTheme();
         _settings.SettingsChanged += () =>
         {
             try
