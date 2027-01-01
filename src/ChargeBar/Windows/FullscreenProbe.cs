@@ -1,4 +1,5 @@
 using System.Runtime.Versioning;
+using System.Text;
 using ChargeBar.Core;
 
 namespace ChargeBar.Windows;
@@ -24,6 +25,14 @@ internal static class FullscreenProbe
         NativeMethods.GetWindowThreadProcessId(hwnd, out var processId);
         foregroundIsChargeBar = processId == (uint)Environment.ProcessId;
         if (foregroundIsChargeBar)
+            return false;
+
+        if (!NativeMethods.IsWindowVisible(hwnd) || NativeMethods.IsIconic(hwnd))
+            return false;
+
+        var className = new StringBuilder(256);
+        if (NativeMethods.GetClassName(hwnd, className, className.Capacity) > 0
+            && OverlayLayout.IsDesktopShellClass(className.ToString()))
             return false;
 
         if (!NativeMethods.GetWindowRect(hwnd, out var rect))

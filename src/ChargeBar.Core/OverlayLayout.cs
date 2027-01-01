@@ -77,6 +77,16 @@ public static class OverlayLayout
         settings.CustomY = y;
     }
 
+    public static bool IsDesktopShellClass(string? className)
+    {
+        if (string.IsNullOrWhiteSpace(className))
+            return false;
+        return className.Equals("Progman", StringComparison.OrdinalIgnoreCase)
+               || className.Equals("WorkerW", StringComparison.OrdinalIgnoreCase)
+               || className.Equals("Shell_TrayWnd", StringComparison.OrdinalIgnoreCase)
+               || className.Equals("Shell_SecondaryTrayWnd", StringComparison.OrdinalIgnoreCase);
+    }
+
     public static bool WindowCoversMonitor(ScreenRect window, ScreenRect monitor, int slop = 2)
     {
         if (monitor.Width <= 0 || monitor.Height <= 0)

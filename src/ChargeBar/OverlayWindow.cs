@@ -21,6 +21,15 @@ public sealed class OverlayWindow : Window
     private bool _dragging;
     private PixelPoint _pressScreen;
     private PixelPoint _pressWindow;
+    private bool _layerHidden;
+    private bool _placed;
+    private int _placedX;
+    private int _placedY;
+    private int _placedW;
+    private int _placedH;
+    private bool _placedTopmost;
+    private bool _toolStyleApplied;
+    private bool _toolStyleTopmost;
 
     public event Action? OpenSettingsRequested;
     public event Action? HiddenChanged;
@@ -342,13 +351,18 @@ public sealed class OverlayWindow : Window
         var handle = TryGetPlatformHandle()?.Handle ?? IntPtr.Zero;
         if (handle == IntPtr.Zero)
             return;
+        var keep = KeepAboveOtherWindows();
+        if (_toolStyleApplied && _toolStyleTopmost == keep)
+            return;
         var ex = NativeMethods.GetWindowLongPtr(handle, NativeMethods.GWL_EXSTYLE).ToInt64();
-        ex |= NativeMethods.WS_EX_TOOLWINDOW;
-        if (KeepAboveOtherWindows())
+        ex |= NativeMethods.WS_EX_TOOLWINDOW | NativeMethods.WS_EX_NOACTIVATE;
+        if (keep)
             ex |= NativeMethods.WS_EX_TOPMOST;
         else
             ex &= ~NativeMethods.WS_EX_TOPMOST;
         NativeMethods.SetWindowLongPtr(handle, NativeMethods.GWL_EXSTYLE, new IntPtr(ex));
+        _toolStyleApplied = true;
+        _toolStyleTopmost = keep;
     }
 
     private bool KeepAboveOtherWindows()
@@ -360,7 +374,9 @@ public sealed class OverlayWindow : Window
 
     private void ApplyStayOnTop()
     {
-        Topmost = KeepAboveOtherWindows();
+        var keep = KeepAboveOtherWindows();
+        if (Topmost != keep)
+            Topmost = keep;
         ApplyToolWindow();
     }
 
@@ -379,13 +395,17 @@ public sealed class OverlayWindow : Window
 
         if (hide)
         {
-            if (IsVisible)
+            if (!_layerHidden && IsVisible)
                 Hide();
+            _layerHidden = true;
+            _placed = false;
+            _toolStyleApplied = false;
             return;
         }
 
-        if (!IsVisible)
+        if (_layerHidden || !IsVisible)
             Show();
+        _layerHidden = false;
         ApplyStayOnTop();
         Place();
     }
@@ -426,6 +446,18 @@ public sealed class OverlayWindow : Window
             settings.CustomY = placed.Y;
         }
 
+        var topmost = KeepAboveOtherWindows();
+        var unchanged = _placed
+                        && _placedX == placed.X
+                        && _placedY == placed.Y
+                        && _placedW == width
+                        && _placedH == height
+                        && _placedTopmost == topmost
+                        && Position.X == placed.X
+                        && Position.Y == placed.Y;
+        if (unchanged)
+            return;
+
         Position = new PixelPoint(placed.X, placed.Y);
 
         if (OperatingSystem.IsWindows())
@@ -433,11 +465,18 @@ public sealed class OverlayWindow : Window
             var handle = TryGetPlatformHandle()?.Handle ?? IntPtr.Zero;
             if (handle != IntPtr.Zero)
             {
-                var insertAfter = KeepAboveOtherWindows() ? NativeMethods.HWND_TOPMOST : NativeMethods.HWND_NOTOPMOST;
+                var insertAfter = topmost ? NativeMethods.HWND_TOPMOST : NativeMethods.HWND_NOTOPMOST;
                 NativeMethods.SetWindowPos(handle, insertAfter, placed.X, placed.Y, width, height,
                     NativeMethods.SWP_NOACTIVATE);
             }
         }
+
+        _placed = true;
+        _placedX = placed.X;
+        _placedY = placed.Y;
+        _placedW = width;
+        _placedH = height;
+        _placedTopmost = topmost;
     }
 
     private bool OverlapsTaskbar()

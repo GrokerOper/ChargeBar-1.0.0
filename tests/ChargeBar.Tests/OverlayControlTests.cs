@@ -18,6 +18,17 @@ public class OverlayControlTests
     }
 
     [Fact]
+    public void Desktop_and_taskbar_are_not_treated_as_fullscreen_games()
+    {
+        Assert.True(OverlayLayout.IsDesktopShellClass("Progman"));
+        Assert.True(OverlayLayout.IsDesktopShellClass("WorkerW"));
+        Assert.True(OverlayLayout.IsDesktopShellClass("Shell_TrayWnd"));
+        Assert.False(OverlayLayout.IsDesktopShellClass("Chrome_WidgetWin_1"));
+        Assert.False(OverlayLayout.ShouldHideForFullscreen(false, false, false, false));
+        Assert.True(OverlayLayout.ShouldHideForFullscreen(false, false, false, true));
+    }
+
+    [Fact]
     public void Fullscreen_window_covers_its_monitor()
     {
         var monitor = new ScreenRect(0, 0, 1920, 1080);
