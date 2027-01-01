@@ -98,6 +98,7 @@ public sealed class OverlayWindow : Window
             _placeTimer.Start();
         };
         Closed += (_, _) => _placeTimer.Stop();
+        Deactivated += (_, _) => KeepTopmost();
         Screens.Changed += (_, _) =>
         {
             if (!_dragging)
@@ -408,6 +409,25 @@ public sealed class OverlayWindow : Window
         _layerHidden = false;
         ApplyStayOnTop();
         Place();
+        KeepTopmost();
+    }
+
+    private void KeepTopmost()
+    {
+        if (!OperatingSystem.IsWindows() || !IsVisible || _dragging)
+            return;
+        if (!KeepAboveOtherWindows())
+            return;
+
+        var handle = TryGetPlatformHandle()?.Handle ?? IntPtr.Zero;
+        if (handle == IntPtr.Zero)
+            return;
+
+        NativeMethods.SetWindowPos(
+            handle,
+            NativeMethods.HWND_TOPMOST,
+            0, 0, 0, 0,
+            NativeMethods.SWP_NOMOVE | NativeMethods.SWP_NOSIZE | NativeMethods.SWP_NOACTIVATE);
     }
 
     public void Place()

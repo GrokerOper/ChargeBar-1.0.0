@@ -12,6 +12,7 @@ public class OverlayControlTests
         Assert.True(settings.StayOnTop);
         Assert.False(settings.OverlayHidden);
         Assert.False(OverlayLayout.ShouldHideForFullscreen(true, false, false, true));
+        Assert.False(OverlayLayout.ShouldHideForFullscreen(true, false, false, false));
         Assert.True(OverlayLayout.ShouldHideForFullscreen(false, false, false, true));
         Assert.False(OverlayLayout.ShouldHideForFullscreen(false, false, true, true));
         Assert.True(OverlayLayout.ShouldHideForFullscreen(true, true, false, false));
