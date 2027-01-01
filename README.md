@@ -1,8 +1,8 @@
 # ChargeBar
 
+**Русский** | [English](README.en.md) | [Deutsch](README.de.md)
 
 https://github.com/user-attachments/assets/7eab0835-8937-435a-98fe-2ac4a6e0db31
-
 
 ChargeBar показывает заряд беспроводных наушников, клавиатур, мышей и других устройств на панели задач Windows, сразу после виджета погоды.
 
@@ -19,7 +19,7 @@ ChargeBar показывает заряд беспроводных наушни�
 
 Отдельно ставить .NET и разбираться с командами не нужно.
 
-1. Откройте репозиторий: [https://github.com/GrokerOper/ChargeBar-1.0.0](https://github.com/GrokerOper/ChargeBar-1.0.0)
+1. Откройте репозиторий: [https://github.com/GrokerOper/ChargeBar-1.0.1](https://github.com/GrokerOper/ChargeBar-1.0.1)
 2. Скачайте файл `ChargeBar-Windows.zip`.
 3. Нажмите по скачанному архиву правой кнопкой и выберите «Извлечь всё».
 4. Откройте появившуюся папку и дважды нажмите `ChargeBar.exe`.
