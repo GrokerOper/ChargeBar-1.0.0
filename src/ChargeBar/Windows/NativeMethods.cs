@@ -138,6 +138,15 @@ internal static class NativeMethods
     [DllImport("user32.dll", SetLastError = true)]
     public static extern bool UnregisterHotKey(IntPtr hWnd, int id);
 
+    [DllImport("user32.dll")]
+    public static extern short GetAsyncKeyState(int vKey);
+
+    [DllImport("user32.dll", SetLastError = true)]
+    public static extern UIntPtr SetTimer(IntPtr hWnd, UIntPtr nIDEvent, uint uElapse, IntPtr lpTimerFunc);
+
+    [DllImport("user32.dll", SetLastError = true)]
+    public static extern bool KillTimer(IntPtr hWnd, UIntPtr uIDEvent);
+
     [DllImport("user32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
     public static extern ushort RegisterClassEx(ref WNDCLASSEX lpwcx);
 
@@ -184,8 +193,11 @@ internal static class NativeMethods
     public static extern IntPtr GetModuleHandle(string? lpModuleName);
 
     public const uint WM_APP = 0x8000;
+    public const uint WM_APP_REBIND = 0x8001;
+    public const uint WM_TIMER = 0x0113;
     public const uint WM_CLOSE = 0x0010;
     public const uint WM_DESTROY = 0x0002;
+    public static readonly UIntPtr ReleaseTimerId = new(1);
     public static readonly IntPtr HWND_MESSAGE = new(-3);
 
     [StructLayout(LayoutKind.Sequential)]

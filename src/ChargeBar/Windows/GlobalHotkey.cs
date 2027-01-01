@@ -8,13 +8,16 @@ internal sealed class GlobalHotkey : IDisposable
 {
     private const int HotkeyId = 0xCBA1;
     private readonly object _gate = new();
+    private readonly HotkeyPressGate _pressGate = new();
     private Thread? _thread;
     private uint _threadId;
     private IntPtr _hwnd;
     private NativeMethods.WndProc? _wndProc;
     private HotkeyBinding _binding = HotkeyBinding.Empty();
+    private string _applied = "";
     private bool _registered;
     private bool _disposed;
+    private long _pressStartedMs;
 
     public event Action? Pressed;
     public string? LastError { get; private set; }
@@ -27,15 +30,21 @@ internal sealed class GlobalHotkey : IDisposable
 
     public void Apply(HotkeyBinding binding)
     {
+        var stored = binding.IsEmpty ? "" : binding.ToStorage();
         lock (_gate)
         {
+            if (string.Equals(_applied, stored, StringComparison.Ordinal) && (_hwnd != IntPtr.Zero || stored.Length == 0))
+                return;
+
             _binding = binding.IsEmpty ? HotkeyBinding.Empty() : binding.Clone();
+            _applied = stored;
             LastError = null;
+            _pressGate.NotifyKeyReleased();
             if (!OperatingSystem.IsWindows())
                 return;
             EnsureThread();
             if (_hwnd != IntPtr.Zero)
-                RegisterOnWindow();
+                NativeMethods.PostMessage(_hwnd, NativeMethods.WM_APP_REBIND, IntPtr.Zero, IntPtr.Zero);
         }
     }
 
@@ -97,8 +106,7 @@ internal sealed class GlobalHotkey : IDisposable
             return;
         }
 
-        lock (_gate)
-            RegisterOnWindow();
+        RegisterOnWindow();
 
         while (NativeMethods.GetMessage(out var msg, IntPtr.Zero, 0, 0) > 0)
         {
@@ -112,23 +120,27 @@ internal sealed class GlobalHotkey : IDisposable
     {
         if (_hwnd == IntPtr.Zero)
             return;
-        if (_registered)
-        {
-            NativeMethods.UnregisterHotKey(_hwnd, HotkeyId);
-            _registered = false;
-        }
 
-        if (_binding.IsEmpty)
+        NativeMethods.KillTimer(_hwnd, NativeMethods.ReleaseTimerId);
+        NativeMethods.UnregisterHotKey(_hwnd, HotkeyId);
+        _registered = false;
+        _pressGate.NotifyKeyReleased();
+
+        HotkeyBinding binding;
+        lock (_gate)
+            binding = _binding.Clone();
+
+        if (binding.IsEmpty)
             return;
 
-        var vk = _binding.VirtualKey();
+        var vk = binding.VirtualKey();
         if (vk == 0)
         {
             LastError = "Эту клавишу нельзя назначить.";
             return;
         }
 
-        if (!NativeMethods.RegisterHotKey(_hwnd, HotkeyId, _binding.ModifierFlags(), vk))
+        if (!NativeMethods.RegisterHotKey(_hwnd, HotkeyId, binding.ModifierFlags(), vk))
         {
             LastError = "Эта клавиша уже занята другой программой. Выберите другую.";
             return;
@@ -140,14 +152,27 @@ internal sealed class GlobalHotkey : IDisposable
     [SupportedOSPlatform("windows")]
     private IntPtr WindowProc(IntPtr hWnd, uint msg, IntPtr wParam, IntPtr lParam)
     {
+        if (msg == NativeMethods.WM_APP_REBIND)
+        {
+            RegisterOnWindow();
+            return IntPtr.Zero;
+        }
+
         if (msg == NativeMethods.WM_HOTKEY && wParam.ToInt32() == HotkeyId)
         {
-            Pressed?.Invoke();
+            HandleHotkeyPress();
+            return IntPtr.Zero;
+        }
+
+        if (msg == NativeMethods.WM_TIMER && wParam == (IntPtr)NativeMethods.ReleaseTimerId)
+        {
+            PollKeyRelease();
             return IntPtr.Zero;
         }
 
         if (msg == NativeMethods.WM_CLOSE || msg == NativeMethods.WM_DESTROY)
         {
+            NativeMethods.KillTimer(hWnd, NativeMethods.ReleaseTimerId);
             if (_registered)
             {
                 NativeMethods.UnregisterHotKey(hWnd, HotkeyId);
@@ -156,6 +181,40 @@ internal sealed class GlobalHotkey : IDisposable
         }
 
         return NativeMethods.DefWindowProc(hWnd, msg, wParam, lParam);
+    }
+
+    [SupportedOSPlatform("windows")]
+    private void HandleHotkeyPress()
+    {
+        var now = Environment.TickCount64;
+        if (!_pressGate.TryAcceptPress(now, KeyIsDown()))
+            return;
+
+        _pressStartedMs = now;
+        NativeMethods.SetTimer(_hwnd, NativeMethods.ReleaseTimerId, 30, IntPtr.Zero);
+        Pressed?.Invoke();
+    }
+
+    [SupportedOSPlatform("windows")]
+    private void PollKeyRelease()
+    {
+        var now = Environment.TickCount64;
+        if (!KeyIsDown() || now - _pressStartedMs >= HotkeyPressGate.StuckPressMs)
+        {
+            _pressGate.NotifyKeyReleased();
+            NativeMethods.KillTimer(_hwnd, NativeMethods.ReleaseTimerId);
+        }
+    }
+
+    [SupportedOSPlatform("windows")]
+    private bool KeyIsDown()
+    {
+        uint vk;
+        lock (_gate)
+            vk = _binding.VirtualKey();
+        if (vk == 0)
+            return false;
+        return (NativeMethods.GetAsyncKeyState((int)vk) & 0x8000) != 0;
     }
 
     [SupportedOSPlatform("windows")]

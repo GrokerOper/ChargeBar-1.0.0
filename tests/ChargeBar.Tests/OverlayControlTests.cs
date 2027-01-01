@@ -44,6 +44,54 @@ public class OverlayControlTests
     }
 
     [Fact]
+    public void Hotkey_press_gate_accepts_one_toggle_per_press_and_ignores_double_fire()
+    {
+        var gate = new HotkeyPressGate();
+        var hidden = false;
+        var toggles = 0;
+
+        void Press(long now, bool down)
+        {
+            if (!gate.TryAcceptPress(now, down))
+                return;
+            hidden = !hidden;
+            toggles++;
+        }
+
+        Press(1000, true);
+        Press(1008, true); // duplicate WM_HOTKEY from the same press
+        Press(1040, true); // key repeat while held
+        Assert.Equal(1, toggles);
+        Assert.True(hidden);
+
+        gate.NotifyKeyReleased();
+        Press(1300, true);
+        Press(1310, true);
+        Assert.Equal(2, toggles);
+        Assert.False(hidden);
+
+        gate.NotifyKeyReleased();
+        Press(1600, true);
+        Assert.Equal(3, toggles);
+        Assert.True(hidden);
+    }
+
+    [Fact]
+    public void Hotkey_press_gate_accepts_the_next_press_after_release_or_a_stuck_hold()
+    {
+        var gate = new HotkeyPressGate();
+        Assert.True(gate.TryAcceptPress(0, true));
+        Assert.False(gate.TryAcceptPress(20, true));
+        Assert.False(gate.TryAcceptPress(200, false));
+        Assert.False(gate.WaitingForRelease);
+
+        Assert.True(gate.TryAcceptPress(240, true));
+
+        Assert.False(gate.TryAcceptPress(300, true));
+        Assert.True(gate.TryAcceptPress(240 + HotkeyPressGate.StuckPressMs, true));
+    }
+
+    [Fact]
     public void Custom_position_clamps_when_monitor_changes_and_reset_returns_to_taskbar()
     {
         var settings = new AppSettings();

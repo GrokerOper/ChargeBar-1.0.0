@@ -147,9 +147,7 @@ public sealed class OverlayWindow : Window
 
     public void ToggleUserHidden()
     {
-        Program.Settings.OverlayHidden = !Program.Settings.OverlayHidden;
-        RefreshLayer();
-        HiddenChanged?.Invoke();
+        SetUserHidden(!Program.Settings.OverlayHidden);
     }
 
     public void SetUserHidden(bool hidden)
@@ -162,6 +160,8 @@ public sealed class OverlayWindow : Window
 
         Program.Settings.OverlayHidden = hidden;
         RefreshLayer();
+        if (!hidden && !IsVisible)
+            Show();
         HiddenChanged?.Invoke();
     }
 

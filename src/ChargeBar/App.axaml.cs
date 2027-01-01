@@ -10,6 +10,7 @@ namespace ChargeBar;
 
 public partial class App : Application
 {
+    private Window? _host;
     private OverlayWindow? _overlay;
     private PreviewTaskbarWindow? _preview;
     private SettingsWindow? _settings;
@@ -50,11 +51,22 @@ public partial class App : Application
                 UpdateHideMenu();
                 QueueSave();
             };
-            desktop.MainWindow = _overlay;
+            _host = new Window
+            {
+                Title = "ChargeBar",
+                Width = 1,
+                Height = 1,
+                Opacity = 0,
+                ShowInTaskbar = false,
+                ShowActivated = false,
+                SystemDecorations = SystemDecorations.None,
+                CanResize = false
+            };
+            desktop.MainWindow = _host;
             _overlay.Show();
 
             _hotkey = new GlobalHotkey();
-            _hotkey.Pressed += () => Dispatcher.UIThread.Post(() => _overlay?.ToggleUserHidden());
+            _hotkey.Pressed += () => Dispatcher.UIThread.Post(() => _overlay?.ToggleUserHidden(), DispatcherPriority.Send);
             _hotkey.Apply(Program.Settings.ToggleHotkey);
 
             _poller = new DevicePoller(Program.DemoMode);
