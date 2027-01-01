@@ -30,6 +30,9 @@ public sealed class OverlayWindow : Window
     private bool _placedTopmost;
     private bool _toolStyleApplied;
     private bool _toolStyleTopmost;
+    private readonly DispatcherTimer _topmostRetry;
+    private NativeMethods.WinEventDelegate? _foregroundProc;
+    private IntPtr _foregroundHook;
 
     public event Action? OpenSettingsRequested;
     public event Action? HiddenChanged;
@@ -91,14 +94,26 @@ public sealed class OverlayWindow : Window
 
         _placeTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(700) };
         _placeTimer.Tick += (_, _) => RefreshLayer();
+        _topmostRetry = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(120) };
+        _topmostRetry.Tick += (_, _) =>
+        {
+            _topmostRetry.Stop();
+            KeepTopmost();
+        };
         Opened += (_, _) =>
         {
             ApplyToolWindow();
             RefreshLayer();
+            StartForegroundWatch();
             _placeTimer.Start();
         };
-        Closed += (_, _) => _placeTimer.Stop();
-        Deactivated += (_, _) => KeepTopmost();
+        Closed += (_, _) =>
+        {
+            _placeTimer.Stop();
+            _topmostRetry.Stop();
+            StopForegroundWatch();
+        };
+        Deactivated += (_, _) => RestoreTopmostSoon();
         Screens.Changed += (_, _) =>
         {
             if (!_dragging)
@@ -353,9 +368,12 @@ public sealed class OverlayWindow : Window
         if (handle == IntPtr.Zero)
             return;
         var keep = KeepAboveOtherWindows();
-        if (_toolStyleApplied && _toolStyleTopmost == keep)
-            return;
         var ex = NativeMethods.GetWindowLongPtr(handle, NativeMethods.GWL_EXSTYLE).ToInt64();
+        var hasTool = (ex & NativeMethods.WS_EX_TOOLWINDOW) != 0;
+        var hasNoActivate = (ex & NativeMethods.WS_EX_NOACTIVATE) != 0;
+        var hasTopmost = (ex & NativeMethods.WS_EX_TOPMOST) != 0;
+        if (_toolStyleApplied && _toolStyleTopmost == keep && hasTool && hasNoActivate && hasTopmost == keep)
+            return;
         ex |= NativeMethods.WS_EX_TOOLWINDOW | NativeMethods.WS_EX_NOACTIVATE;
         if (keep)
             ex |= NativeMethods.WS_EX_TOPMOST;
@@ -412,6 +430,15 @@ public sealed class OverlayWindow : Window
         KeepTopmost();
     }
 
+    private void RestoreTopmostSoon()
+    {
+        KeepTopmost();
+        if (!OperatingSystem.IsWindows() || !IsVisible || _dragging || !KeepAboveOtherWindows())
+            return;
+        _topmostRetry.Stop();
+        _topmostRetry.Start();
+    }
+
     private void KeepTopmost()
     {
         if (!OperatingSystem.IsWindows() || !IsVisible || _dragging)
@@ -423,11 +450,51 @@ public sealed class OverlayWindow : Window
         if (handle == IntPtr.Zero)
             return;
 
+        ApplyToolWindow();
         NativeMethods.SetWindowPos(
             handle,
             NativeMethods.HWND_TOPMOST,
             0, 0, 0, 0,
             NativeMethods.SWP_NOMOVE | NativeMethods.SWP_NOSIZE | NativeMethods.SWP_NOACTIVATE);
+    }
+
+    private void StartForegroundWatch()
+    {
+        if (!OperatingSystem.IsWindows() || _foregroundHook != IntPtr.Zero)
+            return;
+
+        _foregroundProc = OnForegroundChanged;
+        _foregroundHook = NativeMethods.SetWinEventHook(
+            NativeMethods.EVENT_SYSTEM_FOREGROUND,
+            NativeMethods.EVENT_SYSTEM_FOREGROUND,
+            IntPtr.Zero,
+            _foregroundProc,
+            0,
+            0,
+            NativeMethods.WINEVENT_OUTOFCONTEXT);
+    }
+
+    private void StopForegroundWatch()
+    {
+        if (_foregroundHook == IntPtr.Zero)
+            return;
+        NativeMethods.UnhookWinEvent(_foregroundHook);
+        _foregroundHook = IntPtr.Zero;
+        _foregroundProc = null;
+    }
+
+    private void OnForegroundChanged(
+        IntPtr hWinEventHook,
+        uint eventType,
+        IntPtr hwnd,
+        int idObject,
+        int idChild,
+        uint dwEventThread,
+        uint dwmsEventTime)
+    {
+        if (idObject != NativeMethods.OBJID_WINDOW)
+            return;
+        Dispatcher.UIThread.Post(RestoreTopmostSoon, DispatcherPriority.Send);
     }
 
     public void Place()
