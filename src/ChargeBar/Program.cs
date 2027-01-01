@@ -71,6 +71,7 @@ internal static class Program
         settings.MidThreshold = Math.Clamp(settings.MidThreshold, 20, 80);
         if (settings.MidThreshold <= settings.LowThreshold)
             settings.MidThreshold = Math.Min(80, settings.LowThreshold + 1);
+        settings.ToggleHotkey = HotkeyBinding.NormalizeLoaded(settings.ToggleHotkey);
         ThemePresets.NormalizeLoaded(settings.Theme);
     }
 

@@ -45,6 +45,9 @@ public sealed class SettingsStore
             settings.Devices ??= new Dictionary<string, DeviceOverride>(StringComparer.OrdinalIgnoreCase);
             settings.Remembered ??= new List<KnownDevice>();
             settings.PollSeconds = Math.Clamp(settings.PollSeconds, 3, 120);
+            settings.ToggleHotkey = HotkeyBinding.NormalizeLoaded(settings.ToggleHotkey);
+            if (settings.UseCustomPosition)
+                settings.LockPosition = false;
             return settings;
         }
         catch

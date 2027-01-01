@@ -19,6 +19,10 @@ public sealed class SettingsWindow : Window
     private IReadOnlyList<KnownDevice> _devices = Array.Empty<KnownDevice>();
     private string _deviceSignature = "";
     private SettingsChrome _chrome = SettingsChrome.From(new ThemeSettings());
+    private TextBlock? _hotkeyLabel;
+    private TextBlock? _hotkeyStatus;
+    private Button? _assignHotkey;
+    private bool _capturingHotkey;
 
     public event Action? SettingsChanged;
 
@@ -55,6 +59,7 @@ public sealed class SettingsWindow : Window
         _root.Children.Add(top);
         _root.Children.Add(_scroll);
         Content = _root;
+        KeyDown += OnHotkeyKeyDown;
         ApplyTheme();
         RenderDevices(Array.Empty<KnownDevice>());
     }
@@ -185,10 +190,43 @@ public sealed class SettingsWindow : Window
         panel.Children.Add(Fold("Свои цвета", colors));
 
         panel.Children.Add(Section("Панель задач"));
-        panel.Children.Add(Hint("Индикатор стоит сразу после виджета погоды."));
+        panel.Children.Add(Hint("По умолчанию индикатор стоит внизу слева, сразу после виджета погоды. Чтобы передвинуть его, зажмите индикатор или ручку ⋮⋮ и перетащите. Положение запоминается."));
+        panel.Children.Add(Hint(s.UseCustomPosition
+            ? "Сейчас индикатор стоит там, куда вы его перетащили."
+            : "Сейчас индикатор стоит на обычном месте панели задач."));
+        var resetPlace = new Button
+        {
+            Content = "Вернуть на панель задач",
+            HorizontalAlignment = HorizontalAlignment.Left
+        };
+        resetPlace.Click += (_, _) =>
+        {
+            OverlayLayout.ResetToTaskbar(Program.Settings);
+            SettingsChanged?.Invoke();
+            ApplyTheme();
+        };
+        panel.Children.Add(resetPlace);
         panel.Children.Add(SliderRow("Ширина блока погоды", 80, 360, s.WeatherReservePx, v => s.WeatherReservePx = (int)v));
         panel.Children.Add(SliderRow("Сдвиг по горизонтали", -40, 240, s.OffsetX, v => s.OffsetX = (int)v));
         panel.Children.Add(SliderRow("Сдвиг по вертикали", -20, 20, s.OffsetY, v => s.OffsetY = (int)v));
+        panel.Children.Add(Hint("Ползунки сдвига работают, пока индикатор стоит на панели задач."));
+
+        panel.Children.Add(Section("Поверх окон и клавиша"));
+        panel.Children.Add(Toggle("Поверх других окон", s.StayOnTop, v => s.StayOnTop = v));
+        panel.Children.Add(Hint("Включено по умолчанию: индикатор всегда виден поверх других окон, в том числе во время игры. Выключите, чтобы ChargeBar не оставался поверх полноэкранной игры. На панели задач он тогда по-прежнему виден, пока игра не на весь экран."));
+        panel.Children.Add(Hint("Клавиша скрывает и снова показывает ChargeBar. Можно назначить свою клавишу или сочетание."));
+        _hotkeyLabel = Label("Сейчас: " + CurrentHotkeyText());
+        panel.Children.Add(_hotkeyLabel);
+        var hotkeyButtons = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8 };
+        _assignHotkey = new Button { Content = "Назначить клавишу" };
+        _assignHotkey.Click += (_, _) => BeginHotkeyCapture();
+        var clearHotkey = new Button { Content = "Убрать клавишу" };
+        clearHotkey.Click += (_, _) => ClearHotkey();
+        hotkeyButtons.Children.Add(_assignHotkey);
+        hotkeyButtons.Children.Add(clearHotkey);
+        panel.Children.Add(hotkeyButtons);
+        _hotkeyStatus = Hint("После «Назначить клавишу» нажмите нужную клавишу. Esc отменяет.");
+        panel.Children.Add(_hotkeyStatus);
 
         var advanced = new StackPanel { Spacing = 10 };
         advanced.Children.Add(Toggle("Держать отключённые устройства", s.KeepOfflineDevices, v => s.KeepOfflineDevices = v));
@@ -349,6 +387,88 @@ public sealed class SettingsWindow : Window
         SettingsChanged?.Invoke();
         RenderDevices(_devices);
     }
+
+    private static string CurrentHotkeyText()
+    {
+        HotkeyBinding.TryParse(Program.Settings.ToggleHotkey, out var binding);
+        return binding.FormatPlain();
+    }
+
+    private void BeginHotkeyCapture()
+    {
+        _capturingHotkey = true;
+        Focus();
+        if (_assignHotkey is not null)
+            _assignHotkey.Content = "Нажмите клавишу…";
+        if (_hotkeyStatus is not null)
+            _hotkeyStatus.Text = "Нажмите свою клавишу или сочетание, например Ctrl и H. Esc — отмена.";
+    }
+
+    private void ClearHotkey()
+    {
+        _capturingHotkey = false;
+        Program.Settings.ToggleHotkey = "";
+        RefreshHotkeyLabels();
+        SettingsChanged?.Invoke();
+    }
+
+    private void OnHotkeyKeyDown(object? sender, Avalonia.Input.KeyEventArgs e)
+    {
+        if (!_capturingHotkey)
+            return;
+
+        e.Handled = true;
+        if (e.Key == Avalonia.Input.Key.Escape)
+        {
+            _capturingHotkey = false;
+            RefreshHotkeyLabels();
+            if (_hotkeyStatus is not null)
+                _hotkeyStatus.Text = "Назначение отменено.";
+            return;
+        }
+
+        var modifiers = e.KeyModifiers;
+        var keyName = KeyName(e.Key);
+        if (!HotkeyBinding.TryFromParts(
+                modifiers.HasFlag(Avalonia.Input.KeyModifiers.Control),
+                modifiers.HasFlag(Avalonia.Input.KeyModifiers.Alt),
+                modifiers.HasFlag(Avalonia.Input.KeyModifiers.Shift),
+                modifiers.HasFlag(Avalonia.Input.KeyModifiers.Meta),
+                keyName,
+                out var binding))
+        {
+            if (_hotkeyStatus is not null)
+                _hotkeyStatus.Text = "Эту клавишу нельзя назначить. Нажмите другую.";
+            return;
+        }
+
+        _capturingHotkey = false;
+        Program.Settings.ToggleHotkey = binding.ToStorage();
+        RefreshHotkeyLabels();
+        SettingsChanged?.Invoke();
+    }
+
+    private void RefreshHotkeyLabels()
+    {
+        if (_hotkeyLabel is not null)
+            _hotkeyLabel.Text = "Сейчас: " + CurrentHotkeyText();
+        if (_assignHotkey is not null)
+            _assignHotkey.Content = "Назначить клавишу";
+        if (_hotkeyStatus is not null)
+            _hotkeyStatus.Text = "После «Назначить клавишу» нажмите нужную клавишу. Esc отменяет.";
+    }
+
+    private static string? KeyName(Avalonia.Input.Key key) => key switch
+    {
+        Avalonia.Input.Key.LeftCtrl or Avalonia.Input.Key.RightCtrl
+            or Avalonia.Input.Key.LeftAlt or Avalonia.Input.Key.RightAlt
+            or Avalonia.Input.Key.LeftShift or Avalonia.Input.Key.RightShift
+            or Avalonia.Input.Key.LWin or Avalonia.Input.Key.RWin
+            or Avalonia.Input.Key.None => null,
+        >= Avalonia.Input.Key.D0 and <= Avalonia.Input.Key.D9 => ((char)('0' + (key - Avalonia.Input.Key.D0))).ToString(),
+        >= Avalonia.Input.Key.NumPad0 and <= Avalonia.Input.Key.NumPad9 => "NumPad" + (key - Avalonia.Input.Key.NumPad0),
+        _ => key.ToString()
+    };
 
     private Control Toggle(string text, bool value, Action<bool> set)
     {
