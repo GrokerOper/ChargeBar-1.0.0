@@ -4,6 +4,7 @@ using Avalonia.Controls.ApplicationLifetimes;
 using Avalonia.Markup.Xaml;
 using Avalonia.Threading;
 using ChargeBar.Core;
+using ChargeBar.Windows;
 
 namespace ChargeBar;
 
@@ -15,6 +16,8 @@ public partial class App : Application
     private DevicePoller? _poller;
     private TrayIcon? _tray;
     private DispatcherTimer? _saveTimer;
+    private GlobalHotkey? _hotkey;
+    private NativeMenuItem? _hideItem;
 
     public override void Initialize() => AvaloniaXamlLoader.Load(this);
 
@@ -23,7 +26,11 @@ public partial class App : Application
         if (ApplicationLifetime is IClassicDesktopStyleApplicationLifetime desktop)
         {
             desktop.ShutdownMode = ShutdownMode.OnExplicitShutdown;
-            desktop.Exit += (_, _) => SaveSettings(null, EventArgs.Empty);
+            desktop.Exit += (_, _) =>
+            {
+                SaveSettings(null, EventArgs.Empty);
+                _hotkey?.Dispose();
+            };
             Dispatcher.UIThread.UnhandledException += (_, e) =>
             {
                 Program.WriteCrash(e.Exception);
@@ -38,8 +45,17 @@ public partial class App : Application
 
             _overlay = new OverlayWindow();
             _overlay.OpenSettingsRequested += OpenSettings;
+            _overlay.HiddenChanged += () =>
+            {
+                UpdateHideMenu();
+                QueueSave();
+            };
             desktop.MainWindow = _overlay;
             _overlay.Show();
+
+            _hotkey = new GlobalHotkey();
+            _hotkey.Pressed += () => Dispatcher.UIThread.Post(() => _overlay?.ToggleUserHidden());
+            _hotkey.Apply(Program.Settings.ToggleHotkey);
 
             _poller = new DevicePoller(Program.DemoMode);
             _poller.Updated += devices => Dispatcher.UIThread.Post(() =>
@@ -74,17 +90,34 @@ public partial class App : Application
             try
             {
                 _overlay?.ApplyChrome(Program.Settings);
+                _hotkey?.Apply(Program.Settings.ToggleHotkey);
+                UpdateHideMenu();
             }
             catch (Exception ex)
             {
                 Program.WriteCrash(ex);
             }
 
-            _saveTimer.Stop();
-            _saveTimer.Start();
+            QueueSave();
         };
         _settings.Show();
         _poller?.RefreshNow();
+    }
+
+    private void QueueSave()
+    {
+        _saveTimer ??= new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(350) };
+        _saveTimer.Tick -= SaveSettings;
+        _saveTimer.Tick += SaveSettings;
+        _saveTimer.Stop();
+        _saveTimer.Start();
+    }
+
+    private void UpdateHideMenu()
+    {
+        if (_hideItem is null)
+            return;
+        _hideItem.Header = Program.Settings.OverlayHidden ? "Показать индикатор" : "Скрыть индикатор";
     }
 
     private void SaveSettings(object? sender, EventArgs e)
@@ -109,6 +142,8 @@ public partial class App : Application
         settings.Click += (_, _) => OpenSettings();
         var refresh = new NativeMenuItem("Обновить заряд");
         refresh.Click += (_, _) => _poller?.RefreshNow();
+        _hideItem = new NativeMenuItem(Program.Settings.OverlayHidden ? "Показать индикатор" : "Скрыть индикатор");
+        _hideItem.Click += (_, _) => _overlay?.ToggleUserHidden();
         var quit = new NativeMenuItem("Выход");
         quit.Click += (_, _) =>
         {
@@ -117,6 +152,7 @@ public partial class App : Application
         };
         menu.Add(settings);
         menu.Add(refresh);
+        menu.Add(_hideItem);
         menu.Add(new NativeMenuItemSeparator());
         menu.Add(quit);
 

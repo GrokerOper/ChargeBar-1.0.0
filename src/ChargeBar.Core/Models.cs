@@ -97,6 +97,12 @@ public sealed class AppSettings
     public int OffsetX { get; set; } = 8;
     public int OffsetY { get; set; } = 0;
     public bool LockPosition { get; set; } = true;
+    public bool StayOnTop { get; set; } = true;
+    public string ToggleHotkey { get; set; } = "";
+    public bool OverlayHidden { get; set; }
+    public bool UseCustomPosition { get; set; }
+    public int CustomX { get; set; }
+    public int CustomY { get; set; }
     public string Layout { get; set; } = "chips";
     public ThemeSettings Theme { get; set; } = new();
     public Dictionary<string, DeviceOverride> Devices { get; set; } = new(StringComparer.OrdinalIgnoreCase);
